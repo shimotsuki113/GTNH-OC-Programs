@@ -1,10 +1,10 @@
 local reader = require("common.list_reader")
-
 local setting = require("server.setting")
-local roles = require("server.interface_type")
-local config = {}
+local config = require("config")
+local roles = require("server." .. config.server.interfaceType)
+local mod = {}
 
-function config.configurateRole(role, first)
+function mod.configurateRole(role, first)
     if first == nil then first = false end
     while first or setting.getRole(role) == nil do
         first = false
@@ -28,7 +28,7 @@ function config.configurateRole(role, first)
     setting.store()
 end
 
-function config.configurateInterface(address)
+function mod.configurateInterface(address)
     print(string.format("即将设置接口%s的职责", address))
     os.sleep(1)
     local list = {address}
@@ -45,7 +45,7 @@ function config.configurateInterface(address)
     end
 
     if setting.getRole(role) == nil then
-        config.configurateRole(role)
+        mod.configurateRole(role)
     end
 
     setting.setInterfaceRole(address, role)
@@ -53,4 +53,4 @@ function config.configurateInterface(address)
     print(string.format("已将ME接口%s的职责设置为‘%s’", address, role))
 end
 
-return config
+return mod

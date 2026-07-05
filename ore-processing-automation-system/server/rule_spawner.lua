@@ -1,6 +1,7 @@
 local newRuleTable = require("common.rule_define")
 local setting = require("server.setting")
-local roles = require("server.interface_type")
+local config = require("config")
+local roles = require("server." .. config.server.interfaceType)
 
 local spawner = {}
 

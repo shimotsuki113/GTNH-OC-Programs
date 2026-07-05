@@ -14,7 +14,12 @@ local config = {
     -- 服务器设置
     server = {
         -- 矿物筛选配置文件路径
-        configFile = "/home/ore.config"
+        configFile = "/home/ore.config",
+        -- ME接口类型的语言及职责规则.
+        -- 可选内容如下:
+        --   interface_type: 英文类型
+        --   interface_type_zh: 中文类型
+        interfaceType = "interface_type",
     },
     -- 调试设置
     debug = {

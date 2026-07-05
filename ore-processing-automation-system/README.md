@@ -138,7 +138,7 @@ cpy client abc def
 ```
 
 1. **配置全局参数**：
-修改根目录下的 `config.lua`，确保全网的 `network.port` 保持一致，并根据服务器配置决定是否开启 `debug` 日志。
+修改根目录下的 `config.lua`，确保全网的 `network.port` 保持一致，`server.interfaceType` 与游戏语言保持一致，并根据服务器配置决定是否开启 `debug` 日志。
 2. **启动中央服务器**：
 在主控电脑上运行：
 
