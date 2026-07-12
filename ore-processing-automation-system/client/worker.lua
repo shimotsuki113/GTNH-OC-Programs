@@ -223,7 +223,7 @@ function worker.work()
 
             -- clear interface configuration
             if logicalCache and logicalCache.clearMeInterface == true then
-                for i = #items, 9 do
+                for i = #items + 1, 9 do
                     me.setInterfaceConfiguration(i)
                 end
             end
