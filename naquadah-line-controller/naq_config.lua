@@ -21,6 +21,8 @@ return {
     uiInterval = 1.5,
     -- 至少保留几个空闲合成 CPU 不被占满（0 = 允许用满全部 CPU）
     keepFreeCpus = 0,
+    -- 已隔离输入时，空余 CPU 可提前给同机不同配方下单。未隔离时设为 false。
+    queueSameMachine = true,
 
     -- 总览页顶部“循环剂与关键库存水位监控”
     monitors = {
@@ -41,7 +43,7 @@ return {
     --   id       : 唯一编号
     --   name     : 界面中文名
     --   enable   : 是否默认启用（可先开普通硅岩，建好其余线后在触屏一键启用）
-    --   machine  : 可选，默认取 id 中横线前的机器编号。每台机器最多同时一单。
+    --   machine  : 可选，默认取 id 中横线前的机器编号。优先为不同机器各派一单。
     --   priority : 初始优先级（越小越先执行），同机每让出一单临时减 10，提交后复位
     --   output   : 该单步样板的【主产物】英文名（流体样板自动兼容 "Drop of xxx"）
     --   maxBatch : 单个 AE 请求的批次硬上限

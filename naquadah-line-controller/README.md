@@ -17,14 +17,10 @@ naq_ctrl.lua
 
 已有旧配置时，只替换 `/home/naq_ctrl.lua` 即可。上面的下载命令和 `update.lua` 都取 GitHub 的 `main` 版本。本地试用时先暂停旧程序，等“计算中”的请求进入 AE 或返回结果，再退出并复制本地文件。只运行一份控制器，重启不会取消 AE 已接单的任务。
 
-| 机器 | 规则编号 | 同时在途 |
-| --- | --- | --- |
-| 高炉 | EBF | 1 单 |
-| 大化反 | LCR | 1 单 |
-| 大高压釜 | AUTO | 1 单 |
-| 大离心 | CENT | 1 单 |
+**默认按输入已隔离调度。** 若同机不同样板的输入可能混料，请在 `naq_config.lua` 的 `return {` 内加入或改为 `queueSameMachine = false,`，恢复每台机器最多一单。旧配置没有这个字段时默认允许提前派单。
 
-- 不必命名或绑定 CPU。四台机器都有料时可以各占一颗 CPU。若只有化反有料，只会派一单，其他 CPU 留给后续就绪的机器。多台独立机器可在对应规则中指定不同的 `machine` 值，样板也要分开放置。
+- 不必命名或绑定 CPU。先为高炉（EBF）、化反（LCR）、高压釜（AUTO）、离心（CENT）中尚无任务且备好料的机器各派一单，再用剩余 CPU 给同机不同配方提前下单，规则页标注“同机预派”。独立机器可在对应规则中指定不同的 `machine` 值。
+- 只有化反有料时，4 颗 CPU 最多可以接 4 种不同配方。相同规则和同一产物不重复申请，已预留的原料和 CPU 不重复使用。预派会占用真实 CPU，后续就绪的其他机器可能需要等 CPU 释放。可用 `keepFreeCpus` 给手动合成留出名额。
 - 同机按 `priority` 从小到大派单。持续就绪的规则每让出一次同机机会，排序值临时减 10。提交或失去就绪条件后恢复。暂停和禁用只阻止新单。
 - [OC 的请求是异步的](https://github.com/GTNewHorizons/OpenComputers/blob/1.12.68-GTNH/src/main/scala/li/cil/oc/integration/appeng/NetworkControl.scala#L332-L380)。计算中先预留 CPU 名额和原料，接单后以 AE 库存为准。重启时会检查 [AE 正在做和等待投料的产物](https://github.com/GTNewHorizons/Applied-Energistics-2-Unofficial/blob/rv3-beta-1095-GTNH/src/main/java/appeng/me/cluster/implementations/CraftingCPUCluster.java#L1365-L1379)。如果忙碌 CPU 的产物无法识别，或接口读取出错，总览会提示暂停下单，读数恢复后自动继续。
 - **原矿入口**　当入口产物低于 `stopIf.max` 的 25%（`inletLowFraction`）时，优先给该入口派一单。高炉、离心接下来各按正常优先级竞争一轮，化反竞争两轮。若只有入口有料，它仍可连跑。水位恢复即按原优先级排队，设 `inletLowFraction = 0` 可关闭优先补料。

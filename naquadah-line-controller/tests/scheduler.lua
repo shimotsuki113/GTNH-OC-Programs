@@ -223,6 +223,17 @@ local function machineOrders(list, key)
     return table.concat(ids, ",")
 end
 print("low stock: "..machineOrders(low,"EBF").." | "..machineOrders(low,"LCR").." | "..machineOrders(low,"CENT"))
+-- The machine still runs recipes serially. Isolated inputs let the next recipe
+-- wait in its own buffer while the first one is being processed.
+local function serial(cfg) cfg.queueSameMachine = false end
+local chem = {patterns={["LCR-7"]=3500, ["LCR-5"]=4000}, seconds=120, single=true,
+    stock={["Low Quality Naquadria Sulphate Dust"]=3, ["P-507"]=12000,
+           ["Enriched-Naquadah Oxide Mixture Dust"]=4, ["Sulfuric Acid"]=18000}}
+local turns, chemRejected, chemDone = run(chem)
+chem.configure = serial
+local strict, strictRejected, strictDone = run(chem)
+print(("120s shared LCR: strict=%d, isolated=%d, first two requests at %.1fs/%.1fs, rejected=%d")
+    :format(strictDone, chemDone, turns[1].time, turns[2].time, chemRejected))
 
 -- A craftable can exist even when getStack reports zero. Assert the requested
 -- quantity as well as dispatch: requesting a single drop would hide the bug.
@@ -265,9 +276,13 @@ assert(#denied == 0)
 assert(rulesScreen[9]:find("[等料] CENT-1",1,true))
 assert(rulesScreen[10]:find("[缺板] LCR-7",1,true))
 assert(rulesScreen[11]:find("[核量] EBF-2",1,true))
-assert(machineOrders(low,"EBF") == "EBF-1,EBF-2,EBF-1,EBF-2")
-assert(machineOrders(low,"LCR") == "LCR-5,LCR-7,LCR-7,LCR-5")
-assert(machineOrders(low,"CENT") == "CENT-2,CENT-3,CENT-2,CENT-3")
+assert(low[1].id == "EBF-1" and low[2].id == "LCR-5" and low[3].id == "CENT-2")
+assert(low[4].id == "LCR-7" and low[4].time == 0)
+competing.configure = serial
+local strictLow = run(competing)
+assert(machineOrders(strictLow,"EBF") == "EBF-1,EBF-2,EBF-1,EBF-2")
+assert(machineOrders(strictLow,"LCR") == "LCR-5,LCR-7,LCR-7,LCR-5")
+assert(machineOrders(strictLow,"CENT") == "CENT-2,CENT-3,CENT-2,CENT-3")
 competing.seconds = 1
 competing.stock["Low Quality Naquadah Emulsion"] = 64000
 competing.stock["Enriched-Naquadah-Rich Solution"] = 64000
@@ -303,16 +318,31 @@ local reserve = run{patterns={["EBF-1"]=2000}, seconds=5,
     stock={["Fluoroantimonic Acid"]=12000, ["Naquadah Oxide Mixture Dust"]=128}}
 assert(#reserve == 1 and reserve[1].amount == 4000)
 
--- A ready low-priority inlet gets a turn even against an always-ready recovery job.
-local turns = run{patterns={["LCR-7"]=3500, ["LCR-5"]=4000}, seconds=36,
-    stock={["Low Quality Naquadria Sulphate Dust"]=3, ["P-507"]=12000,
-           ["Enriched-Naquadah Oxide Mixture Dust"]=4, ["Sulfuric Acid"]=18000}}
-local inlet = false
-for i, j in ipairs(turns) do
-    if i > 1 then assert(j.time >= turns[i-1].finish) end
-    if j.id == "LCR-5" then inlet = true end
+assert(chemRejected == 0 and strictRejected == 0 and chemDone > strictDone)
+assert(turns[1].id == "LCR-5" and turns[2].id == "LCR-7" and turns[2].time == 0)
+for i=2,#strict do
+    assert(strict[i].time >= strict[i-1].finish)
 end
-assert(inlet)
+-- Pre-queue against a job already accepted by AE, not just another job in this poll.
+local late = run{patterns=chem.patterns, seconds=4, single=true, stock=function(t)
+    return {["Low Quality Naquadria Sulphate Dust"]=t >= 2 and 3 or 0, ["P-507"]=12000,
+            ["Enriched-Naquadah Oxide Mixture Dust"]=4, ["Sulfuric Acid"]=18000}
+end}
+assert(#late == 2 and late[2].time >= 2 and late[2].time < late[1].finish)
+local limited = run{patterns=chem.patterns, stock=chem.stock, seconds=3, single=true, cpus=2,
+    configure=function(cfg) cfg.keepFreeCpus=1 end}
+assert(#limited == 1)
+-- Five ready recipes on one isolated machine: no machine lock, no extra CPU.
+local burst, burstFailed = run{patterns={["LCR-1"]=8000, ["LCR-2"]=1000,
+    ["LCR-13"]=2, ["LCR-15"]=3, ["LCR-16"]=1000}, seconds=3, single=true, delay=1,
+    stock={["Antimony Dust"]=8, Ether=1000, Fluorine=41000, ["Antimony Pentafluoride"]=1000,
+           ["Hydrofluoric Acid"]=1000, ["Calcium Dust"]=13, Oxygen=1000,
+           ["Sodium Dust"]=13, Hydrogen=1000}}
+assert(#burst == 4 and burst[4].time == 0 and burstFailed == 0)
+local scarce = run{patterns={["LCR-5"]=4000, ["LCR-6"]=9000}, seconds=1, single=true, delay=2,
+    stock={["Low Quality Naquadria Phosphate Dust"]=10, ["P-507"]=12000,
+           ["Enriched-Naquadah Oxide Mixture Dust"]=4, ["Sulfuric Acid"]=30000}}
+assert(#scarce == 1 and scarce[1].id == "LCR-5")
 
 local reduced = furnaceRun{seconds=48, reject=function(j) return j.number == 1 end}
 assert(reduced[1].amount == 8 and reduced[2].amount == 4 and reduced[#reduced].amount >= 8)
@@ -345,7 +375,8 @@ local alias = run{patterns={["EBF-1"]=2000}, seconds=6, external="Titanium Trifl
     stock={["Fluoroantimonic Acid"]=12000, ["Naquadah Oxide Mixture Dust"]=128}}
 assert(#alias == 0)
 local other = furnaceRun{seconds=1, external="Drop of Low Quality Naquadah Emulsion"}
-assert(#other == 0)
+assert(#other == 1 and other[1].id == "EBF-2")
+assert(#furnaceRun{seconds=1, external="Drop of Low Quality Naquadah Emulsion",configure=serial} == 0)
 local _, _, _, _, _, screen = run{patterns={["EBF-1"]=2000}, seconds=12, width=80, height=25,
     stock={["Fluoroantimonic Acid"]=12000, ["Naquadah Oxide Mixture Dust"]=128}}
 assert(screen[6]:match("普通 2 ") and screen[5]:match("完成 1 单"))
@@ -364,9 +395,8 @@ end
 local orders, rejected = run(line)
 local last, seen, served = {}, {}, 0
 for _, order in ipairs(orders) do
-    local machine = order.id:match("^%a+")
-    assert(not last[machine] or order.time >= last[machine].finish, "double booking " .. machine)
-    last[machine] = order
+    assert(not last[order.id] or order.time >= last[order.id].finish, "duplicate " .. order.id)
+    last[order.id] = order
     if order.phase == "done" then seen[order.id] = true end
 end
 for id in pairs(line.patterns) do
@@ -374,5 +404,5 @@ for id in pairs(line.patterns) do
     served = served + 1
 end
 assert(rejected == 0)
-print(("150s sustained demand: %d rules served, no double booking or rejection"):format(served))
+print(("150s sustained demand: %d rules served, no duplicate recipe or rejection"):format(served))
 print("All scheduler scenarios passed")

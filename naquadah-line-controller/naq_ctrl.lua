@@ -13,6 +13,7 @@ local cfg = require("naq_config")
 local gpu = component.gpu
 local uiInterval = cfg.uiInterval or 1.5
 local keepFree = cfg.keepFreeCpus or 0
+local queueSameMachine = cfg.queueSameMachine ~= false
 local targetSeconds = cfg.targetJobSeconds or 20
 local inletLow = cfg.inletLowFraction or 0.25
 -- 低水位优先派单后，给同机其他配方的正常竞争轮数。化反还有 14 条默认规则。
@@ -539,7 +540,7 @@ local function evaluateAndSchedule(periodic)
     if problem then free = 0 end
     state.problem = problem
 
-    -- 同一台机器只有一个在途订单。即便规则刚被禁用，存量任务也要占位到完成。
+    -- 机器占用决定优先顺序；同产物和同一条规则始终不能重复提交。
     local queue = {}
     for _, r in ipairs(rules) do
         local info = state.activeJobs[r.id]
@@ -574,32 +575,44 @@ local function evaluateAndSchedule(periodic)
         if a.priority ~= b.priority then return a.priority < b.priority end
         return a.rule._idx < b.rule._idx
     end)
-    local dispatched = {}
-    for _, entry in ipairs(queue) do
+    local dispatched, deferred = {}, {}
+    local function consider(entry, queued)
         local r, craft = entry.rule, entry.craft
         local n, code, detail = availableBatches(r, craft, held)
         if n <= 0 then
             status(r, code, detail)
         elseif outputBusy(r.output, outputs) then
             status(r, "RUN", "同产物已有任务")
-        elseif occupied[r._machine] then
-            status(r, "READY", "等 " .. r._machine .. " 空闲")
-            if dispatched[r._machine] then r._skips = r._skips + 1 end
-        elseif not state.autoRun or free <= 0 then
-            status(r, "READY", problem or (state.autoRun and "等CPU" or "就绪") .. " x" .. n)
+        elseif not state.autoRun or free <= 0 or (queued and not queueSameMachine) then
+            local why = state.autoRun and "等CPU" or "就绪"
+            if queued and not queueSameMachine then why = "等 " .. r._machine .. " 空闲" end
+            status(r, "READY", problem or (why .. " x" .. n))
+            r._skips = r._skips + (dispatched[r._machine] or 0)
         else
             local note = entry.urgent and " 入口优先" or ""
+            if queued then note = note .. " 同机预派" end
             if detail then note = note .. " 限:" .. detail end
             local info = submit(r, craft, n, note)
             if info then
                 reserveInputs(held, info)
-                occupied[r._machine], dispatched[r._machine] = true, true
+                occupied[r._machine] = true
+                dispatched[r._machine] = (dispatched[r._machine] or 0) + 1
                 outputs[craft.norm] = true
                 state.pending = state.pending + 1
                 free = free - 1
             end
         end
     end
+    -- 先给每台有料的机器派一单，再用剩余 CPU 为已隔离的不同配方提前投料。
+    -- 第二轮使用第一轮扣减后的原料和 CPU 余额。
+    for _, entry in ipairs(queue) do
+        if occupied[entry.rule._machine] then
+            deferred[#deferred+1] = entry
+        else
+            consider(entry, false)
+        end
+    end
+    for _, entry in ipairs(deferred) do consider(entry, true) end
 end
 
 -- =====================
