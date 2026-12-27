@@ -7,7 +7,7 @@ local function run(opt)
     local cfg = dofile(arg[2] or "naq_config.lua")
     local now, started, requests, calls = 0, nil, {}, 0
     local crafts, machines, display = {}, {}, {}
-    local rejected, completed, furnace, paused = 0, 0, 0, false
+    local rejected, completed, furnace, paused, rulesOpened = 0, 0, 0, false, false
     local function step(t)
         now = t
         for _, j in ipairs(requests) do
@@ -71,6 +71,7 @@ local function run(opt)
             local label = type(r.output) == "table" and r.output[1] or r.output
             local stack = {label=label, size=size}
             if opt.fluidOnly then stack.size, stack.amount = nil, size end
+            if opt.stack then stack = opt.stack(label, size) end
             if opt.single then r.maxBatch = 1 end
             crafts[#crafts + 1] = {
                 getStack=function() return stack end,
@@ -125,7 +126,7 @@ local function run(opt)
     local gpu = setmetatable({getResolution=resolution, maxResolution=resolution},
         {__index=function() return noop end})
     function gpu.set(x, y, value)
-        if x == 20 then display[y] = value end
+        if x == 20 or (rulesOpened and x == 21) then display[y] = value end
     end
     local modules = {
         naq_config=cfg, component={me_interface=me, gpu=gpu, isAvailable=function() return true end},
@@ -136,6 +137,10 @@ local function run(opt)
         end, len=string.len, sub=string.sub, charWidth=function() return 1 end},
         event={pull=function(timeout)
             if not started then started = now return "touch", "screen", 4, 5 end
+            if opt.rulesTab and not rulesOpened then
+                rulesOpened = true
+                return "touch", "screen", 4, 15
+            end
             if opt.pause and not paused and now >= opt.pause then
                 paused = true
                 return "touch", "screen", 4, 8
@@ -218,7 +223,48 @@ local function machineOrders(list, key)
     return table.concat(ids, ",")
 end
 print("low stock: "..machineOrders(low,"EBF").." | "..machineOrders(low,"LCR").." | "..machineOrders(low,"CENT"))
+
+-- A craftable can exist even when getStack reports zero. Assert the requested
+-- quantity as well as dispatch: requesting a single drop would hide the bug.
+local yields = {["CENT-1"]=9000, ["LCR-7"]=3500, ["LCR-1"]=8000,
+    ["LCR-2"]=1000, ["LCR-16"]=1000, ["LCR-3"]=30000, ["LCR-6"]=9000,
+    ["LCR-14"]=1000, ["EBF-1"]=2000, ["LCR-5"]=4000}
+local function fluidCases(stack)
+    local count = 0
+    for _, r in ipairs(dofile(arg[2] or "naq_config.lua").rules) do
+        local perBatch = yields[r.id]
+        if perBatch then
+            local stock = {}
+            for _, input in ipairs(r.inputs) do
+                stock[input.label] = input.perBatch * 8 + (input.reserve or 0)
+            end
+            local jobs = run{patterns={[r.id]=perBatch}, seconds=0.1, stock=stock, stack=stack}
+            if #jobs == 1 and jobs[1].amount == perBatch * 8 then count = count + 1 end
+        end
+    end
+    return count
+end
+local mixed = fluidCases(function(label, size) return {label=label, amount=0, size=size} end)
+local zero = fluidCases(function(label) return {label="Drop of "..label, amount=0, size=0} end)
+print(("fluid requests with zero amount: size present=%d/10, both zero=%d/10"):format(mixed, zero))
 if baseline then return end
+assert(mixed == 10 and zero == 10)
+assert(fluidCases(function(label, size) return {label=label, amount=size, size=0} end) == 10)
+assert(fluidCases(function(label) return {label=label, amount=0} end) == 10)
+local secondary = run{patterns={["LCR-3"]=1}, seconds=0.1,
+    stock={["Low Quality Naquadah Solution"]=288000, ["P-507"]=32000},
+    stack=function() return {label="Drop of Fluorine-Rich Waste Liquid", size=0} end}
+assert(#secondary == 1 and secondary[1].amount == 80000)
+local customYield = run{patterns={["LCR-16"]=500}, seconds=0.1,
+    stock={Hydrogen=8000, Fluorine=8000},
+    stack=function(label, size) return {label=label, size=size, amount=0} end}
+assert(#customYield == 1 and customYield[1].amount == 4000)
+local denied, _, _, _, _, rulesScreen = run{patterns={["CENT-1"]=0, ["EBF-2"]=0},
+    rulesTab=true, stock={Hydrogen=24000, ["Titanium Trifluoride Dust"]=32}, seconds=1}
+assert(#denied == 0)
+assert(rulesScreen[9]:find("[等料] CENT-1",1,true))
+assert(rulesScreen[10]:find("[缺板] LCR-7",1,true))
+assert(rulesScreen[11]:find("[核量] EBF-2",1,true))
 assert(machineOrders(low,"EBF") == "EBF-1,EBF-2,EBF-1,EBF-2")
 assert(machineOrders(low,"LCR") == "LCR-5,LCR-7,LCR-7,LCR-5")
 assert(machineOrders(low,"CENT") == "CENT-2,CENT-3,CENT-2,CENT-3")

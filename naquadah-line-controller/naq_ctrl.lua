@@ -108,8 +108,7 @@ end
 local function normLabel(s)
     s = tostring(s or ""):lower()
     -- 兼容 AE2FC 流体样板返回的 "Drop of xxx"
-    s = s:gsub("^drop of ", "")
-    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    s = s:gsub("^%s+", ""):gsub("^drop of%s+", ""):gsub("%s+$", "")
     return s
 end
 
@@ -175,6 +174,28 @@ local function getStock(kind, label)
     end
 end
 
+-- 单步样板清单中的流体产量（L）。旧配置无需更新。按实际选中的产物匹配，
+-- 避免把主产物的数量用于同一规则的副产物。
+local fluidPerBatch = {
+    ["low quality naquadah solution"] = 9000,
+    ["low quality naquadria sulphate"] = 3500,
+    ["antimony pentafluoride solution"] = 8000,
+    ["fluoroantimonic acid"] = 1000,
+    ["hydrofluoric acid"] = 1000,
+    ["sulfuric acid"] = 1000,
+    ["naquadah-adamantium solution"] = 30000,
+    ["fluorine-rich waste liquid"] = 10000,
+    ["naquadria-rich solution"] = 9000,
+    ["waste liquid"] = 1000,
+    ["low quality naquadah emulsion"] = 2000,
+    ["enriched-naquadah-rich solution"] = 4000,
+}
+
+local function positive(value)
+    local n = tonumber(value)
+    if n and n > 0 then return n end
+end
+
 local function refreshCraftables()
     state.craftMap = {}
     state.craftList = {}
@@ -189,14 +210,19 @@ local function refreshCraftables()
         if okS and st and (st.label or st.name) then
             local lbl = st.label or st.name
             local key = normLabel(lbl)
+            -- Lua 中 0 为真。OC 返回零数量仍可能有可用的 request 代理。
+            local reported = positive(st.amount) or positive(st.size)
+            local size = reported or fluidPerBatch[key]
             local entry = {
                 proxy = c,
                 label = lbl,
                 norm = key,
-                size = st.amount or st.size or 1,
-                isFluid = st.amount ~= nil or st.name == "ae2fc:fluid_drop",
+                size = size,
+                reported = reported,
+                isFluid = st.amount ~= nil or st.name == "ae2fc:fluid_drop" or fluidPerBatch[key] ~= nil,
             }
-            state.craftMap[key] = entry
+            -- 同名代理中优先选能读到实际产量的那个。
+            if not state.craftMap[key] or reported then state.craftMap[key] = entry end
             table.insert(state.craftList, entry)
         end
     end
@@ -367,11 +393,13 @@ end
 
 local function findCraftable(outputSpec)
     if type(outputSpec) == "table" then
+        local unknown
         for _, name in ipairs(outputSpec) do
             local c = state.craftMap[normLabel(name)]
-            if c then return c end
+            if c and c.size then return c end
+            unknown = unknown or c
         end
-        return nil
+        return unknown
     end
     return state.craftMap[normLabel(outputSpec)]
 end
@@ -523,8 +551,10 @@ local function evaluateAndSchedule(periodic)
                 info.batches, math.floor(state.lastScan - info.started)) .. info.note)
         elseif not r.enable then
             status(r, "OFF", "已禁用")
-        elseif not craft or craft.size <= 0 then
-            status(r, "NOPAT", "缺有效样板: " .. outputDisplay(r.output))
+        elseif not craft then
+            status(r, "NOPAT", "缺样板: " .. outputDisplay(r.output))
+        elseif not craft.size then
+            status(r, "NOQTY", "已找到，单批产量未知: " .. craft.label)
         elseif busy then
             status(r, "RUN", "AE已有任务")
         elseif r._retryAt and state.lastScan < r._retryAt then
@@ -705,6 +735,7 @@ local function drawRulesTab()
         WAIT = C.btnBg,
         MAX = C.cyan,
         NOPAT = C.red,
+        NOQTY = C.yellow,
         FAIL = C.yellow,
         OFF = C.dim,
     }
@@ -715,6 +746,7 @@ local function drawRulesTab()
         WAIT = "等料",
         MAX = "满仓",
         NOPAT = "缺板",
+        NOQTY = "核量",
         FAIL = "被拒",
         OFF = "停用",
     }
@@ -762,7 +794,9 @@ local function drawCraftablesTab()
         for i = state.craftScroll + 1, math.min(#list, state.craftScroll + visible) do
             local c = list[i]
             local kind = c.isFluid and "[流体]" or "[物品]"
-            local txt = string.format("%s %s (单批产出:%s)", kind, c.label, fmtNum(c.size))
+            local qty = c.size and fmtNum(c.size) or "未知"
+            if c.size and not c.reported then qty = qty .. " 按配方" end
+            local txt = string.format("%s %s (单批产出:%s)", kind, c.label, qty)
             drawText(MAIN_X, y, txt, c.isFluid and C.cyan or C.text, C.bg, MAIN_W)
             y = y + 1
         end
