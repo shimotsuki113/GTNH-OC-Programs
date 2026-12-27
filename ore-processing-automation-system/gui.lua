@@ -286,43 +286,21 @@ local function fetchAeOres()
     addLog("正在读取 AE 已有矿物列表...")
     if redraw then redraw() end
 
-    -- 方式 1：主机本身连了 ME 接口，直接本地流式读取（恒定内存、不 OOM）
+    -- 方式 1：主机本身连了 ME 接口，直接本地读取（严禁调用 me.allItems 避免 AE2 重入崩服）
     for address in pairs(component.list("me_interface")) do
         local me = component.proxy(address)
         local counts = {}
-        local scanned = false
-        local function handleItem(item)
-            if item and (item.size or 0) > 0 then
-                local ore = extractOreName(item)
-                if ore then
-                    counts[ore] = (counts[ore] or 0) + (item.size or 0)
-                end
-            end
-        end
-        if me.allItems ~= nil then
-            local ok, iter = pcall(me.allItems)
-            if ok and iter ~= nil then
-                local ok1, item = pcall(iter)
-                if ok1 then
-                    scanned = true
-                    while item ~= nil do
-                        handleItem(item)
-                        local ok2
-                        ok2, item = pcall(iter)
-                        if not ok2 then break end
+        local ok, items = pcall(me.getItemsInNetwork)
+        if ok and type(items) == "table" then
+            for _, item in ipairs(items) do
+                if item and (item.size or 0) > 0 then
+                    local ore = extractOreName(item)
+                    if ore then
+                        counts[ore] = (counts[ore] or 0) + (item.size or 0)
                     end
                 end
             end
-        end
-        if not scanned then
-            local ok, items = pcall(me.getItemsInNetwork)
-            if ok and type(items) == "table" then
-                scanned = true
-                for _, item in ipairs(items) do handleItem(item) end
-                items = nil
-            end
-        end
-        if scanned then
+            items = nil
             local list = {}
             for ore, cnt in pairs(counts) do
                 table.insert(list, { n = ore, c = cnt })
@@ -655,30 +633,14 @@ local function fetchAeAllItems()
     local scanned = false
     for address in pairs(component.list("me_interface")) do
         local me = component.proxy(address)
-        if me.allItems ~= nil then
-            local ok, iter = pcall(me.allItems)
-            if ok and iter ~= nil then
-                local ok1, item = pcall(iter)
-                if ok1 then
-                    scanned = true
-                    while item ~= nil do
-                        handle(item)
-                        local ok2
-                        ok2, item = pcall(iter)
-                        if not ok2 then break end
-                    end
-                end
-            end
+        -- 严禁调用 me.allItems()（避免 OC NetworkContents.postChange 触发 AE2 重入崩服）
+        local ok, items = pcall(me.getItemsInNetwork)
+        if ok and type(items) == "table" then
+            scanned = true
+            for _, item in ipairs(items) do handle(item) end
+            items = nil
+            break
         end
-        if not scanned then
-            local ok, items = pcall(me.getItemsInNetwork)
-            if ok and type(items) == "table" then
-                scanned = true
-                for _, item in ipairs(items) do handle(item) end
-                items = nil
-            end
-        end
-        if scanned then break end
     end
     if not scanned then
         addLog("扫描失败: 主控未直连 ME 接口（请使用[手动输ID]或在主控旁贴ME接口）")

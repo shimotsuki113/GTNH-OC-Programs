@@ -5,8 +5,8 @@ local modem=component.modem
 local config=require("config")
 
 local filter=false
-local MIN_SLEEP=math.max(config.client.sleepTick or 1.5,1.5)
-local MAX_SLEEP=math.min(config.client.maxSleepTime or 15,20)
+local MIN_SLEEP=math.max(config.client.sleepTick or 2,2)
+local MAX_SLEEP=math.min(config.client.maxSleepTime or 20,25)
 local sleepTime=MIN_SLEEP
 local runningFlag=true
 
@@ -80,21 +80,9 @@ function commands.getAeOres(from,port,m)
   end
   for a in pairs(component.list("me_interface")) do
     local me=component.proxy(a)
-    local usedAll=false
-    if me.allItems~=nil then
-      local ok,iter=pcall(me.allItems)
-      if ok and iter~=nil then
-        local ok1,it=pcall(iter)
-        if ok1 then
-          usedAll=true
-          while it~=nil do handle(it); local ok2; ok2,it=pcall(iter); if not ok2 then break end end
-        end
-      end
-    end
-    if not usedAll then
-      local ok,its=pcall(me.getItemsInNetwork)
-      if ok and type(its)=="table" then for _,it in ipairs(its) do handle(it) end end
-    end
+    -- 严禁调用 me.allItems()（避免 OC NetworkContents.postChange 引发 AE2 ItemList 重入崩服）
+    local ok,its=pcall(me.getItemsInNetwork)
+    if ok and type(its)=="table" then for _,it in ipairs(its) do handle(it) end end
     break
   end
   local list={}
