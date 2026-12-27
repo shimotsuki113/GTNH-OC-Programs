@@ -21,12 +21,25 @@ local function sendAck(addr,port,msg,seq)
   sendMessage(addr,port,{name="showMessage",data=msg,seq=seq})
 end
 
-local function pullModem(timeout)
-  local t,_,from,port,_,msg=computer.pullSignal(timeout)
+local function handleSignal(t,from,port,msg)
   if t=="modem_message" and from~=modem.address and msg then
     local m,err=serialization.unserialize(msg)
     if not m then print(err)
     elseif m.name and commands[m.name] then pcall(commands[m.name],from,port,m) end
+  end
+end
+
+local function pullModem(timeout)
+  local t,_,from,port,_,msg=computer.pullSignal(timeout)
+  handleSignal(t,from,port,msg)
+end
+
+-- 一次性排空所有积压的网卡事件，绝不积压主控指令
+local function drainModem()
+  while true do
+    local t,_,from,port,_,msg=computer.pullSignal(0)
+    if not t then break end
+    handleSignal(t,from,port,msg)
   end
 end
 
@@ -135,7 +148,7 @@ local f=io.open("/home/client/worker.lua")
 if f then
   f:close()
   worker=require("client.worker")
-  worker.onYield=function() pullModem(0) end
+  worker.onYield=drainModem
 end
 
 print("Client 已启动 (高性能模式)")

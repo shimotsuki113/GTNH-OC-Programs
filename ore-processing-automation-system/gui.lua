@@ -238,9 +238,12 @@ local function nextSeq()
     return seqCounter
 end
 
-local function waitResponse(expectedHost, expectedSeq)
-    for _ = 1, 50 do
-        local from, _, message = getModemMessage(WAIT_RESPONSE)
+local function waitResponse(expectedHost, expectedSeq, timeoutSec)
+    local deadline = computer.uptime() + (timeoutSec or 3.5)
+    while computer.uptime() < deadline do
+        local rem = math.min(0.1, deadline - computer.uptime())
+        if rem <= 0 then break end
+        local from, _, message = getModemMessage(rem)
         if message ~= nil and message.name == "showMessage" then
             local hostOk = (not expectedHost) or (from == expectedHost)
             local seqOk = (not expectedSeq) or (message.seq == nil) or (message.seq == expectedSeq)
@@ -256,11 +259,14 @@ local function searchInterfaces()
     addLog("正在广播搜索全网 ME 接口...")
     if redraw then redraw() end
     local result = {}
-    -- 连续广播两次，大幅提升无线节点发现稳定性
+    -- 连续广播两次，使用真实时钟等待，避免被其他事件提前打断
     for round = 1, 2 do
         modem.broadcast(config.network.port, serialization.serialize({name = "getInterfaces", seq = nextSeq()}))
-        for _ = 1, 25 do
-            local from, _, message = getModemMessage(WAIT_RESPONSE)
+        local deadline = computer.uptime() + 1.5
+        while computer.uptime() < deadline do
+            local rem = math.min(0.1, deadline - computer.uptime())
+            if rem <= 0 then break end
+            local from, _, message = getModemMessage(rem)
             if message ~= nil and message.name == "registerInterfaces" and type(message.data) == "table" then
                 for _, address in pairs(message.data) do
                     result[address] = from
@@ -327,8 +333,11 @@ local function fetchAeOres()
     end
 
     sendMessage(targetHost, { name = "getAeOres", seq = nextSeq() })
-    for _ = 1, 120 do
-        local _, _, message = getModemMessage(WAIT_RESPONSE)
+    local aeDeadline = computer.uptime() + 6.0
+    while computer.uptime() < aeDeadline do
+        local rem = math.min(0.1, aeDeadline - computer.uptime())
+        if rem <= 0 then break end
+        local _, _, message = getModemMessage(rem)
         if message ~= nil and message.name == "aeOresResult" and type(message.data) == "table" then
             state.aeOres = message.data
             state.aeLoaded = true
@@ -373,12 +382,13 @@ local function pushRulesAndStart()
     addLog("正在打包规则并批量下发...")
     if redraw then redraw() end
 
-    -- 静默暂停全网终端，避免在扫描 AE 时回包慢
-    modem.broadcast(config.network.port, serialization.serialize({
-        name = "setFilterStatus", data = {status = false}, silent = true
-    }))
-    os.sleep(0.5)
-    -- 清空滞留的旧网卡消息，防止旧回包干扰 ACK
+    -- 连续两次静默暂停全网终端，给忙碌中的终端留足停机时间，并清空旧网卡消息队列
+    for _ = 1, 2 do
+        modem.broadcast(config.network.port, serialization.serialize({
+            name = "setFilterStatus", data = {status = false}, silent = true
+        }))
+        os.sleep(0.4)
+    end
     while getModemMessage(0) ~= nil do end
 
     -- 智能剪枝：剔除该矿在 GTNH 里根本不存在的冗余模板，减少 65%+ 规则量与终端内存占用
@@ -451,15 +461,15 @@ local function pushRulesAndStart()
         for _, lg in ipairs(rule.logicals or {}) do table.insert(agg.logicals, lg) end
     end
 
-    -- 2. 按接口批量分片发送（每片 60 条标签，安全小于 OC 8KB 封包上限），带 seq 校验与失败重试 1 次
+    -- 2. 按接口批量分片发送（每片 25 条标签，T1 CPU 秒解包），带真实时钟超时 + 重试 3 次
     local deadHosts = {}
     local function sendReliable(hostAddr, payload)
         if deadHosts[hostAddr] then return false end
-        for attempt = 1, 2 do
+        for attempt = 1, 3 do
             local seq = nextSeq()
             payload.seq = seq
             sendMessage(hostAddr, payload)
-            local respFrom = waitResponse(hostAddr, seq)
+            local respFrom = waitResponse(hostAddr, seq, 3.5)
             if respFrom then return true end
         end
         deadHosts[hostAddr] = true
@@ -469,16 +479,18 @@ local function pushRulesAndStart()
     end
 
     local pushedCount = 0
-    local CHUNK = 40
+    local CHUNK = 25
     for iaddr, hostAddr in pairs(state.interfaceHost) do
         local role = setting.getAddressName(iaddr)
         local agg = role and roleAgg[role]
         if not agg then
             -- 无规则接口直接清空
-            sendReliable(hostAddr, {
+            if sendReliable(hostAddr, {
                 name = "updateRules",
                 data = { method = "addBatch", address = iaddr, reset = true, done = true }
-            })
+            }) then
+                pushedCount = pushedCount + 1
+            end
         else
             local labels = agg.labels
             local totalChunks = math.max(1, math.ceil(#labels / CHUNK))
