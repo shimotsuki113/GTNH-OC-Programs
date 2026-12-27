@@ -6,10 +6,10 @@ local config = {
     },
     -- 客户端配置
     client = {
-        -- 睡眠片时间, 单位秒
-        sleepTick = 0.5,
+        -- 睡眠片时间, 单位秒（建议 >= 1.5 秒以降低服务器负载）
+        sleepTick = 1.5,
         -- 最大睡眠时间, 单位秒
-        maxSleepTime = 60,
+        maxSleepTime = 15,
     },
     -- 服务器设置
     server = {
@@ -17,8 +17,8 @@ local config = {
         configFile = "/home/ore.config",
         -- ME接口类型的语言及职责规则.
         -- 可选内容如下:
-        --   interface_type: 英文类型
-        --   interface_type_zh: 中文类型
+        --   interface_type: 英文类型（多人服务器通常服务端为英文，即使客户端汉化也请选此项！）
+        --   interface_type_zh: 中文类型（仅用于单人中文存档或服务端本身为中文的情况）
         interfaceType = "interface_type",
     },
     -- 调试设置

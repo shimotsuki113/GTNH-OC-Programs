@@ -61,6 +61,9 @@ roles["筛选机"] = {
 roles["热力离心机"] = {}
 roles["热力离心机"]["粉碎机"] = template["粉碎的%s矿石"]
 roles["热力离心机"]["洗矿机"] = template["洗净的%s矿石"]
+roles["电解机"] = {
+    self = template["%s粉"]
+}
 roles["矿物粉"] = {
     self = template["%s粉"]
 }

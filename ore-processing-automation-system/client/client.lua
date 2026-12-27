@@ -1,132 +1,148 @@
-local component = require("component")
-local computer = require("computer")
-local serialization = require("serialization")
-local modem = component.modem
+local component=require("component")
+local computer=require("computer")
+local serialization=require("serialization")
+local modem=component.modem
+local config=require("config")
 
-local config = require("config")
-
-local filter = false
-local sleepTime = config.client.sleepTick
-local runningFlag = true
+local filter=false
+local MIN_SLEEP=math.max(config.client.sleepTick or 1.5,1.5)
+local MAX_SLEEP=math.min(config.client.maxSleepTime or 15,20)
+local sleepTime=MIN_SLEEP
+local runningFlag=true
 
 modem.open(config.network.port)
+local worker,commands={},{}
 
-local worker = {}
-local commands = {}
+local function sendMessage(addr,port,tbl)
+  modem.send(addr,port,serialization.serialize(tbl))
+end
 
--- command = {
---     name = "abc",
---     data = ???
--- }
+local function sendAck(addr,port,msg,seq)
+  sendMessage(addr,port,{name="showMessage",data=msg,seq=seq})
+end
 
 local function pullModem(timeout)
-    local t, _, from, port, _, msg, a1, a2, a3 = computer.pullSignal(timeout)
-    if t == "modem_message" and from ~= modem.address and msg then
-        local message, exceptions = serialization.unserialize(msg)
-        if not message then print(exceptions)
-        elseif message.name and commands[message.name] then
-            pcall(commands[message.name], from, port, message)
+  local t,_,from,port,_,msg=computer.pullSignal(timeout)
+  if t=="modem_message" and from~=modem.address and msg then
+    local m,err=serialization.unserialize(msg)
+    if not m then print(err)
+    elseif m.name and commands[m.name] then pcall(commands[m.name],from,port,m) end
+  end
+end
+
+local function sleep(dur)
+  local endT=computer.uptime()+(dur or MIN_SLEEP)
+  while runningFlag and computer.uptime()<endT do
+    local dt=math.min(0.2,endT-computer.uptime())
+    if dt>0 then pullModem(dt) end
+  end
+end
+
+local PATS={
+  "^粗(.+)矿石$","^粉碎的(.+)矿石$","^洗净的(.+)矿石$","^离心(.+)矿石$","^(.+)矿石$",
+  "^粉碎的(.+)蕴魔石$","^洗净的(.+)蕴魔石$","^离心(.+)蕴魔石$","^(.+)蕴魔石$",
+  "^精研(.+)矿砂$","^洗净的(.+)矿砂$","^离心(.+)矿砂$","^含杂(.+)矿砂$","^洁净(.+)矿砂$",
+  "^(.+)矿沙砾$","^含杂(.+)魔晶粉$","^洁净(.+)魔晶粉$","^含杂(.+)粉$","^洁净(.+)粉$",
+  "^Raw (.+) Sand Ore$","^Raw (.+) Ore$","^Crushed (.+) Ore$","^Purified (.+) Ore$",
+  "^Centrifuged (.+) Ore$","^(.+) Gravel Ore$","^(.+) Infused Stone$","^(.+) Ore$",
+  "^Impure Pile of (.+) Dust$","^Purified Pile of (.+) Dust$"
+}
+
+local function extractOre(it)
+  local lbl=it and it.label
+  if type(lbl)~="string" then return nil end
+  for _,p in ipairs(PATS) do local m=string.match(lbl,p); if m and m~="" then return m end end
+  if it.name=="gregtech:gt.metaitem.01" then
+    local m=string.match(lbl,"^(.+)粉$") or string.match(lbl,"^(.+) Dust$")
+    if m and m~="" then return m end
+  end
+  return nil
+end
+
+function commands.getInterfaces(from,port,m)
+  local ifs={}
+  for a in pairs(component.list("me_interface")) do table.insert(ifs,a) end
+  sendMessage(from,port,{name="registerInterfaces",data=ifs,seq=m.seq})
+end
+
+function commands.getAeOres(from,port,m)
+  local counts={}
+  local function handle(it)
+    if it and (it.size or 0)>0 then
+      local o=extractOre(it)
+      if o then counts[o]=(counts[o] or 0)+(it.size or 0) end
+    end
+  end
+  for a in pairs(component.list("me_interface")) do
+    local me=component.proxy(a)
+    local usedAll=false
+    if me.allItems~=nil then
+      local ok,iter=pcall(me.allItems)
+      if ok and iter~=nil then
+        local ok1,it=pcall(iter)
+        if ok1 then
+          usedAll=true
+          while it~=nil do handle(it); local ok2; ok2,it=pcall(iter); if not ok2 then break end end
         end
+      end
     end
-end
-
-local function sleep(duration)
-    duration = duration or config.client.sleepTick
-    local endTime = computer.uptime() + duration
-
-    while computer.uptime() < endTime do
-        local timeout = math.min(config.client.sleepTick, endTime - computer.uptime())
-        pullModem(timeout)
+    if not usedAll then
+      local ok,its=pcall(me.getItemsInNetwork)
+      if ok and type(its)=="table" then for _,it in ipairs(its) do handle(it) end end
     end
+    break
+  end
+  local list={}
+  for o,c in pairs(counts) do table.insert(list,{n=o,c=c}) end
+  table.sort(list,function(a,b) return a.c>b.c end)
+  local out={}
+  for i=1,math.min(#list,120) do table.insert(out,list[i]) end
+  sendMessage(from,port,{name="aeOresResult",data=out,seq=m.seq})
 end
 
-local function sendMessage(addr, port, table)
-    modem.send(addr, port, serialization.serialize(table))
+function commands.setFilterStatus(from,port,m)
+  filter=m.data.status
+  if worker.setWorking then worker.setWorking(filter) end
+  sleepTime=MIN_SLEEP
+  print("筛选:",filter)
+  if not m.silent then sendAck(from,port,filter and "on" or "off",m.seq) end
 end
 
-local function sendSuccessMessage(addr, port, msg)
-    sendMessage(addr, port, { name = "showMessage", data = msg })
+function commands.shutdown(from,port,m)
+  runningFlag=false
+  sendAck(from,port,"shutdown",m.seq)
 end
 
---- ============================
---- Remote Commands
---- ============================
-
-function commands.getInterfaces(from, port, message)
-    print("搜索接口")
-    local interfaces = {}
-    for address in pairs(component.list("me_interface")) do
-        table.insert(interfaces, address)
-    end
-    sendMessage(from, port, { name = "registerInterfaces", data = interfaces })
+function commands.updateRules(from,port,m)
+  if worker.updateRules then worker.updateRules(m.data) end
+  sendAck(from,port,"ok",m.seq)
 end
 
-function commands.setFilterStatus(from, port, message)
-    filter = message.data.status
-    worker.setWorking(filter)
-    sleepTime = config.client.sleepTick
-    print("筛选状态：", filter)
-    if filter then
-        sendSuccessMessage(from, port, "开启筛选")
-    else
-        sendSuccessMessage(from, port, "停止筛选")
-    end
-end
-
-function commands.shutdown(from, port, message)
-    runningFlag = false
-    sendSuccessMessage(from, port, "终端即将终止")
-end
-
-function commands.updateRules(from, port, message)
-    worker.updateRules(message.data)
-    sendSuccessMessage(from, port, "接收且更新物品标签规则")
-end
-
-function commands.updateFiles(from, port, message)
-    local file = io.open(string.format("/home/%s", message.data.fileName), "w")
-    if file ~= nil then
-        file:write(message.data.content)
-        file:flush()
-        file:close()
-        print(message.data.fileName .. " 已更新， 请重启机器")
-        if message.data.reboot then
-            print("即将自动重启")
-            os.sleep(0.5)
-            computer.shutdown(true)
-        end
-    else
-        print(message.data.fileName .. " 无法更新。")
-    end
+function commands.updateFiles(from,port,m)
+  local f=io.open("/home/"..m.data.fileName,"w")
+  if f then
+    f:write(m.data.content); f:flush(); f:close()
+    print("已更新:"..m.data.fileName)
+    sendAck(from,port,"ok",m.seq)
+    if m.data.reboot then os.sleep(0.5); computer.shutdown(true) end
+  end
 end
 
 local function main()
-    if filter then
-        worker.setWorking(filter)
-        if worker.work() then
-            sleepTime = config.client.sleepTick
-        else
-            sleepTime = math.min(sleepTime * 2, config.client.maxSleepTime)
-        end
-    end
-    sleep(sleepTime)
+  if filter and worker.work then
+    worker.setWorking(filter)
+    if worker.work() then sleepTime=MIN_SLEEP
+    else sleepTime=math.min(sleepTime*2,MAX_SLEEP) end
+  end
+  sleep(sleepTime)
 end
 
-local file = io.open("/home/client/worker.lua")
-if file then
-    file:close()
-    worker = require("client.worker")
-    local oriFindSuit = worker.findSuit
-
-    ---find suitable item
-    ---@param me any
-    ---@param filterItem any
-    ---@param rules Rule
-    ---@param callback function
-    worker.findSuit = function (me, filterItem, rules, callback)
-        pullModem(0)
-        return oriFindSuit(me, filterItem, rules, callback)
-    end
+local f=io.open("/home/client/worker.lua")
+if f then
+  f:close()
+  worker=require("client.worker")
+  worker.onYield=function() pullModem(0) end
 end
 
+print("Client 已启动 (高性能模式)")
 while runningFlag do main() end

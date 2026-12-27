@@ -65,7 +65,7 @@ template["未处理%s粉"] = {
 }
 
 template["%s粉"] = {
-    -- xx粉
+    -- xx粉（worker.lua 已对 #gregtech:gt.metaitem.01 限制 meta 2000~2999，保留 Salt/Rock Salt 等粉同时过滤 8000~8999 宝石）
     "%s#gregtech:gt.metaitem.01",
     -- xx粉
     "%s Dust#gregtech:gt.metaitem.01",

@@ -1,235 +1,201 @@
-local component = require("component")
-local ItemUtil = require("common.item_util")
-local LogicalRule = require("common.logical_rule")
-local LogicalExectors = require("common.logical_exectors")
-local newRuleTable = require("common.rule_define")
+local comp=require("component")
+local IU=require("common.item_util")
+local LR=require("common.logical_rule")
+local LE=require("common.logical_exectors")
+local newRule=require("common.rule_define")
 
----@type table<string, function>
-local commands = {}
+local cmds={}
+local W={rules={},compiled={},lastSlots={},working=false,onYield=nil}
 
-local worker = {
-    ---@type Rules
-    rules = {},
-    ---@type boolean working or not
-    working = false
-}
-
---- ========================
---- Local Functions
---- ========================
-
-local function split(str, chrs)
-    local ret = {} string.gsub(str, "[^"..chrs.."]+", function(s) table.insert(ret, s) end) return ret
+local function split(s,c)
+  local r={}
+  string.gsub(s,"[^"..c.."]+",function(x) r[#r+1]=x end)
+  return r
 end
 
----append array table or single element to target array table
----@param target table
----@param values string|table
----@param callback function|nil
-local function appentArray(target, values, callback)
-    if type(values) == "table" then
-        for _, elem in ipairs(values) do
-            table.insert(target, elem)
-            if callback then callback(elem) end
+local function addA(t,v)
+  if type(v)=="table" then for _,e in ipairs(v) do t[#t+1]=e end
+  elseif v~=nil then t[#t+1]=v end
+end
+
+local function addT(t,m)
+  if type(m)=="table" then for k,v in pairs(m) do t[k]=v end end
+end
+
+local function compile(a)
+  local r=W.rules[a]
+  if not r then W.compiled[a]=nil return end
+  local c={L={},LN={},I={},bI=r.blacklist.ids or {},bL=r.blacklist.labels or {},lg=r.logicals or {},has=false,rL=r.whitelist.labels or {},rI=r.whitelist.ids or {}}
+  for _,l in ipairs(c.rL) do
+    if type(l)=="string" and l~="" then
+      c.has=true
+      if string.find(l,"#",1,true) then
+        local p=split(l,"#")
+        if p[1] then
+          c.LN[p[1]]=c.LN[p[1]] or {}
+          for i=2,#p do c.LN[p[1]][p[i]]=true end
         end
-    else
-        table.insert(target, values)
-        if callback then callback(values) end
+      else c.L[l]=true end
     end
+  end
+  for _,id in ipairs(c.rI) do if type(id)=="string" and id~="" then c.has=true; c.I[id]=true end end
+  W.compiled[a]=c
 end
 
----append table to target table
----@param target table
----@param map table
----@param callback function|nil
-local function appendTable(target, map, callback)
-    for key, val in pairs(map) do
-        target[key] = val
-        if callback then callback(key, val) end
+function cmds.clear(d) W.rules[d.address]=newRule(); W.compiled[d.address]=nil; W.lastSlots[d.address]={} end
+
+function cmds.addOre(d)
+  W.rules[d.address]=W.rules[d.address] or newRule()
+  if d.rules and d.rules.whitelist then addA(W.rules[d.address].whitelist.labels,d.rules.whitelist.labels) end
+  compile(d.address)
+end
+
+function cmds.addNormal(d)
+  W.rules[d.address]=W.rules[d.address] or newRule()
+  local rr,rm=W.rules[d.address],d.rules
+  if not rm then return end
+  if rm.whitelist then addA(rr.whitelist.ids,rm.whitelist.ids); addA(rr.whitelist.labels,rm.whitelist.labels) end
+  if rm.blacklist then addT(rr.blacklist.ids,rm.blacklist.ids); addT(rr.blacklist.labels,rm.blacklist.labels) end
+  if rm.logicals then addA(rr.logicals,rm.logicals) end
+  compile(d.address)
+end
+
+function cmds.addBatch(d)
+  local a=d.address
+  if d.reset then W.rules[a]=newRule(); W.lastSlots[a]={true,true,true,true,true,true,true,true,true}
+  else W.rules[a]=W.rules[a] or newRule() end
+  local rr=W.rules[a]
+  if d.labels then addA(rr.whitelist.labels,d.labels) end
+  if d.ids then addA(rr.whitelist.ids,d.ids) end
+  if d.blIds then addT(rr.blacklist.ids,d.blIds) end
+  if d.blLabels then addT(rr.blacklist.labels,d.blLabels) end
+  if d.logicals then addA(rr.logicals,d.logicals) end
+  compile(a)
+  if d.done then print(string.format("接口 %s 就绪: %d标签",a:sub(1,8),#rr.whitelist.labels)) end
+end
+
+function W.updateRules(d) if d and d.method and cmds[d.method] then cmds[d.method](d) end end
+
+function W.setInterface(db,me,idx,fi)
+  if idx<1 or idx>9 then return false end
+  db.clear(1)
+  me.store(fi,db.address,1,64)
+  if db.get(1)~=nil then me.setInterfaceConfiguration(idx,db.address,1,64) return true end
+  return false
+end
+
+function W.setWorking(f) W.working=f end
+
+local function match(c,it)
+  if not it or not it.size or it.size<=0 then return false end
+  local l,ok,id=it.label,false,nil
+  if l then
+    if c.L[l] then ok=true
+    elseif c.LN[l] and it.name and c.LN[l][it.name] then
+      if it.name=="gregtech:gt.metaitem.01" then
+        local dm=it.damage or 0
+        if dm>=2000 and dm<3000 then ok=true end
+      else ok=true end
     end
+  end
+  if not ok and next(c.I)~=nil then id=IU.getId(it); if c.I[id] or c.I[tostring(it.name)..":*"] then ok=true end end
+  if not ok then return false end
+  if l and c.bL[l] then return false end
+  if next(c.bI)~=nil then id=id or IU.getId(it); if c.bI[id] then return false end end
+  return true
 end
 
---- =====================
---- Commands
---- =====================
-
----clear rules
----@param data any
-function commands.clear(data)
-    worker.rules = {}
-    worker.rules[data.address] = newRuleTable()
-    print(string.format("接口 %s 的规则已清空", data.address))
+function W.findSuit(me,fi,rules,cb)
+  if W.onYield then W.onYield() end
+  local ok,res=pcall(me.getItemsInNetwork,fi)
+  if not ok or type(res)~="table" then return end
+  for _,it in pairs(res) do
+    if not W.working then break end
+    if it and (it.size or 0)>0 then
+      local id=IU.getId(it)
+      if not rules.blacklist.ids[id] and not rules.blacklist.labels[it.label] then cb(it) end
+    end
+  end
 end
 
----add ore rule
----@param data any
-function commands.addOre(data)
-    worker.rules[data.address] = worker.rules[data.address] or newRuleTable()
-    local roleRules = worker.rules[data.address]
-
-    appentArray(roleRules.whitelist.labels, data.rules.whitelist.labels, function(label)
-        print(string.format("为接口 %s 添加矿石规则: %s", data.address, label))
-    end)
-end
-
----add normal rule
----@param data any
-function commands.addNormal(data)
-    worker.rules[data.address] = worker.rules[data.address] or newRuleTable()
-    local roleRules = worker.rules[data.address]
-
-    if not data.rules then return end
-    local remote = data.rules
-    
-    -- whitelist and blacklist
-    local tags = {whitelist = appentArray, blacklist = appendTable}
-    for tag, func in pairs(tags) do
-        if remote[tag] then
-            local list = remote[tag]
-            if list.ids then
-                func(roleRules[tag].ids, list.ids)
-            elseif list.labels then
-                func(roleRules[tag].labels, list.labels)
-            end
+function W.work()
+  local res=false
+  local dbA=comp.list("database")()
+  if not dbA then print("No Database") return false end
+  local db=comp.proxy(dbA)
+  for a in pairs(comp.list("me_interface")) do
+    if not W.working then break end
+    local rules,c=W.rules[a],W.compiled[a]
+    if rules and c then
+      local me,its,seen=comp.proxy(a),{},{}
+      local function push(it)
+        local k=tostring(it.name)..":"..tostring(it.damage)..":"..tostring(it.label)
+        if not seen[k] then
+          seen[k]=true
+          its[#its+1]={label=it.label,name=it.name,damage=it.damage,size=it.size or 0,key=k}
         end
-    end
-
-    -- logicals
-    if remote.logicals then
-        appentArray(roleRules.logicals, remote.logicals)
-    end
-end
-
---- ===========================
---- Worker
---- ===========================
-
-function worker.updateRules(data)
-    if data.method == nil then return end
-    commands[data.method](data)
-    print(string.format("接口 %s 的规则已更新", data.address))
-end
-
----set me interface output
----@param db any
----@param me any
----@param idx any
----@param filterItem any
----@return boolean|nil
-function worker.setInterface(db, me, idx, filterItem)
-    if idx == 10 then return end
-    db.clear(1)
-    me.store(filterItem, db.address, 1, 64)
-    if db.get(1) ~= nil then
-        me.setInterfaceConfiguration(idx, db.address, 1, 64)
-        return true
-    end
-    return false
-end
-
----find suitable item
----@param me any
----@param filterItem any
----@param rules Rule
----@param callback function
-function worker.findSuit(me, filterItem, rules, callback)
-    for _, item in pairs(me.getItemsInNetwork(filterItem)) do
-        if not worker.working then break end
-        local flag = item == nil or item.size == nil or item.size == 0 or
-                    rules.blacklist.ids[ItemUtil.getId(item)] or
-                    rules.blacklist.labels[item.label]
-        if not flag then callback(item) end
-    end
-end
-
----遍历白名单物品标签
----@param me any
----@param rules Rule
----@param callback function
-function worker.foreachByLabel(me, rules, callback)
-    for _, label in ipairs(rules.whitelist.labels) do
-        if not worker.working then break end
-        -- 如果含有 # 则代表这个物品标签只在某一个物品name类型下寻找
-        if string.find(label, "#") ~= nil then
-            local names = split(label, "#")
-            for i = 2, #names do
-                worker.findSuit(me, {name = names[i], label = names[1]}, rules, callback)
+      end
+      if c.has then
+        local usedAll=false
+        if me.allItems~=nil then
+          local ok,iter=pcall(me.allItems)
+          if ok and iter~=nil then
+            local n=0
+            local ok1,it=pcall(iter)
+            if ok1 then
+              usedAll=true
+              while W.working and it~=nil do
+                n=n+1
+                if n%80==0 and W.onYield then W.onYield(); if not W.working then break end end
+                if match(c,it) then push(it) end
+                local ok2; ok2,it=pcall(iter)
+                if not ok2 then break end
+              end
             end
-        else
-            worker.findSuit(me, {label = label}, rules, callback)
+          end
         end
-    end
-end
-
----set working or not
----@param flag boolean
-function worker.setWorking(flag) worker.working = flag end
-
-function worker.work()
-    local workResult = false
-    if component.list("database") == nil then
-        print("No Database")
-        return workResult
-    end
-    for address in pairs(component.list("me_interface")) do
-        local rules = worker.rules[address]
-        if rules then
-            local items = {}
-            local me = component.proxy(address)
-            local markItem = function (item) table.insert(items, item) end
-
-            -- find label first
-            worker.foreachByLabel(me, rules, function(item)
-                table.insert(items, item)
-            end)
-            -- find ids second
-            if rules.whitelist.ids then
-                for _, id in ipairs(rules.whitelist.ids) do
-                    worker.findSuit(me, ItemUtil.getItemFromId(id), rules, markItem)
-                end
-            end
-
-            -- logical rule
-            local logicalCache = nil
-            LogicalExectors.setComponent(LogicalExectors.COMPONENT_NAME.ME, me)
-            for _, rule in ipairs(rules.logicals) do
-                ---@type boolean, LogicalCache
-                local result, cache = LogicalRule.eval(rule, LogicalExectors.exector)
-                if result then
-                    logicalCache = cache
-                    for _, marked in ipairs(cache.markedItems or {}) do
-                        worker.findSuit(me, marked, rules, markItem)
-                    end
-                end
-            end
-            LogicalExectors.clearComponent()
-
-            -- sort and work
-            table.sort(items, function(p, q)
-                local a = p.size or 0
-                local b = q.size or 0
-                return b < a
-            end)
-
-            for i, item in ipairs(items) do
-                if i > 9 then break end
-                worker.setInterface(component.database, me, i, {
-                    label = item.label,
-                    name = item.name,
-                    damage = item.damage
-                })
-                workResult = true
-            end
-
-            -- clear interface configuration
-            if logicalCache and logicalCache.clearMeInterface == true then
-                for i = #items + 1, 9 do
-                    me.setInterfaceConfiguration(i)
-                end
-            end
+        if not usedAll then
+          for _,l in ipairs(c.rL) do
+            if not W.working then break end
+            if string.find(l,"#",1,true) then
+              local p=split(l,"#")
+              for i=2,#p do
+                W.findSuit(me,{name=p[i],label=p[1]},rules,function(it)
+                  if match(c,it) then push(it) end
+                end)
+              end
+            else W.findSuit(me,{label=l},rules,push) end
+          end
+          for _,id in ipairs(c.rI) do
+            if not W.working then break end
+            W.findSuit(me,IU.getItemFromId(id),rules,push)
+          end
         end
+      end
+      if not W.working then break end
+      if #c.lg>0 then
+        LE.setComponent(LE.COMPONENT_NAME.ME,me)
+        for _,rl in ipairs(c.lg) do
+          if not W.working then break end
+          local ok,r,ca=pcall(LR.eval,rl,LE.exector)
+          if ok and r and ca then for _,mk in ipairs(ca.markedItems or {}) do W.findSuit(me,mk,rules,push) end end
+        end
+        LE.clearComponent()
+      end
+      if not W.working then break end
+      table.sort(its,function(x,y) return x.size>y.size end)
+      W.lastSlots[a]=W.lastSlots[a] or {}
+      local prev,cnt=W.lastSlots[a],math.min(#its,9)
+      for i=1,cnt do
+        local it=its[i]; res=true
+        if prev[i]~=it.key then
+          if W.setInterface(db,me,i,{label=it.label,name=it.name,damage=it.damage}) then prev[i]=it.key end
+        end
+      end
+      for i=cnt+1,9 do if prev[i]~=nil then pcall(me.setInterfaceConfiguration,i); prev[i]=nil end end
     end
-    return workResult
+  end
+  return res
 end
 
-return worker
+return W
