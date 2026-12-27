@@ -88,7 +88,10 @@ local ZH_PATTERNS = {
 local EN_PATTERNS = {
     "^Raw (.+) Sand Ore$",
     "^Raw (.+) Ore$",
+    "^Purified Crushed (.+) Ore$",
+    "^Centrifuged Crushed (.+) Ore$",
     "^Crushed (.+) Ore$",
+    "^Ground (.+) Ore$",
     "^Purified (.+) Ore$",
     "^Centrifuged (.+) Ore$",
     "^(.+) Gravel Ore$",
@@ -96,6 +99,10 @@ local EN_PATTERNS = {
     "^(.+) Ore$",
     "^Impure Pile of (.+) Dust$",
     "^Purified Pile of (.+) Dust$",
+    "^Impure Pile of (.+)$",
+    "^Purified Pile of (.+)$",
+    "^Impure (.+) Dust$",
+    "^Purified (.+) Dust$",
 }
 
 local function extractOreName(item)
@@ -109,7 +116,11 @@ local function extractOreName(item)
         local m = string.match(label, pat)
         if m and m ~= "" then return m end
     end
-    if item.name == "gregtech:gt.metaitem.01" then
+    local nm = tostring(item.name or "")
+    local isDustMod = (nm == "gregtech:gt.metaitem.01" and (item.damage or 0) >= 2000 and (item.damage or 0) < 3000)
+        or (string.find(nm, "bwMetaGenerateddust", 1, true) ~= nil)
+        or (string.find(nm, "miscutils:itemDust", 1, true) ~= nil)
+    if isDustMod then
         local m = string.match(label, "^(.+)粉$") or string.match(label, "^(.+) Dust$")
         if m and m ~= "" then return m end
     end

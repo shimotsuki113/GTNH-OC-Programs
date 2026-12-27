@@ -43,16 +43,21 @@ local PATS={
   "^粉碎的(.+)蕴魔石$","^洗净的(.+)蕴魔石$","^离心(.+)蕴魔石$","^(.+)蕴魔石$",
   "^精研(.+)矿砂$","^洗净的(.+)矿砂$","^离心(.+)矿砂$","^含杂(.+)矿砂$","^洁净(.+)矿砂$",
   "^(.+)矿沙砾$","^含杂(.+)魔晶粉$","^洁净(.+)魔晶粉$","^含杂(.+)粉$","^洁净(.+)粉$",
-  "^Raw (.+) Sand Ore$","^Raw (.+) Ore$","^Crushed (.+) Ore$","^Purified (.+) Ore$",
-  "^Centrifuged (.+) Ore$","^(.+) Gravel Ore$","^(.+) Infused Stone$","^(.+) Ore$",
-  "^Impure Pile of (.+) Dust$","^Purified Pile of (.+) Dust$"
+  "^Raw (.+) Sand Ore$","^Raw (.+) Ore$","^Purified Crushed (.+) Ore$","^Centrifuged Crushed (.+) Ore$",
+  "^Crushed (.+) Ore$","^Ground (.+) Ore$","^Purified (.+) Ore$","^Centrifuged (.+) Ore$",
+  "^(.+) Gravel Ore$","^(.+) Infused Stone$","^(.+) Ore$",
+  "^Impure Pile of (.+) Dust$","^Purified Pile of (.+) Dust$","^Impure Pile of (.+)$","^Purified Pile of (.+)$",
+  "^Impure (.+) Dust$","^Purified (.+) Dust$"
 }
 
 local function extractOre(it)
   local lbl=it and it.label
   if type(lbl)~="string" then return nil end
   for _,p in ipairs(PATS) do local m=string.match(lbl,p); if m and m~="" then return m end end
-  if it.name=="gregtech:gt.metaitem.01" then
+  local nm=tostring(it.name or "")
+  local okDust=(nm=="gregtech:gt.metaitem.01" and (it.damage or 0)>=2000 and (it.damage or 0)<3000)
+    or string.find(nm,"bwMetaGenerateddust",1,true) or string.find(nm,"miscutils:itemDust",1,true)
+  if okDust then
     local m=string.match(lbl,"^(.+)粉$") or string.match(lbl,"^(.+) Dust$")
     if m and m~="" then return m end
   end

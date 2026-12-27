@@ -19,6 +19,8 @@ template["%s矿石"] = {
 template["粉碎的%s矿石"] = {
     -- 粉碎的xx矿石
     "Crushed %s Ore",
+    -- 研磨的xx矿石（如沥青铀矿 Ground Pitchblende Ore、滑石/高岭土/膨润土等）
+    "Ground %s Ore",
     -- 粉碎的xx宝石
     "Crushed %s Crystals",
     -- 精研的xx矿砂
@@ -30,6 +32,8 @@ template["粉碎的%s矿石"] = {
 template["洗净的%s矿石"] = {
     -- 洗净的%s矿石
     "Purified %s Ore",
+    -- GT++ 洗净矿石
+    "Purified Crushed %s Ore",
     -- 洗净的%s宝石
     "Purified %s Crystals",
     -- 洗净的 xx 矿砂
@@ -39,6 +43,8 @@ template["洗净的%s矿石"] = {
 template["离心%s矿石"] = {
     -- 离心的 xx 矿石
     "Centrifuged %s Ore",
+    -- GT++ 离心矿石
+    "Centrifuged Crushed %s Ore",
     -- 离心的 xx 宝石
     "Centrifuged %s Crystals",
     -- 离心的 xx 矿砂
@@ -50,6 +56,9 @@ template["未处理%s粉"] = {
     "Impure Pile of %s Dust",
     -- 已净化的xx粉
     "Purified Pile of %s Dust",
+    -- GT++ 含杂/洁净粉
+    "Impure %s Dust",
+    "Purified %s Dust",
     -- 未处理的xx宝石粉
     "Impure Pile of %s Crystal Powder",
     -- 已净化的xx宝石粉
@@ -65,10 +74,10 @@ template["未处理%s粉"] = {
 }
 
 template["%s粉"] = {
-    -- xx粉（worker.lua 已对 #gregtech:gt.metaitem.01 限制 meta 2000~2999，保留 Salt/Rock Salt 等粉同时过滤 8000~8999 宝石）
+    -- 无 Dust 后缀的 GT5 纯粉（如 Salt / Rock Salt / Pitchblende，worker.lua 已限制 meta 2000~2999 防误抓宝石）
     "%s#gregtech:gt.metaitem.01",
-    -- xx粉
-    "%s Dust#gregtech:gt.metaitem.01",
+    -- 通用纯粉（兼容 GT5 / BartWorks PGM 半成品 / GT++ 纯粉，带 Dust 后缀绝不会误抓宝石）
+    "%s Dust",
     -- xx宝石粉
     "%s Crystal Powder#gregtech:gt.metaitem.01",
     -- xx矿砂
