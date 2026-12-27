@@ -112,10 +112,11 @@ function commands.updateRules(from,port,m)
 end
 
 function commands.updateFiles(from,port,m)
-  local f=io.open("/home/"..m.data.fileName,"w")
+  local mode=m.data.append and "a" or "w"
+  local f=io.open("/home/"..m.data.fileName,mode)
   if f then
     f:write(m.data.content); f:flush(); f:close()
-    print("已更新:"..m.data.fileName)
+    if not m.data.more then print("updated:"..m.data.fileName) end
     sendAck(from,port,"ok",m.seq)
     if m.data.reboot then os.sleep(0.5); computer.shutdown(true) end
   end

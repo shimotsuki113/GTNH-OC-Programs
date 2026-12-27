@@ -6,7 +6,7 @@ local LE=require("common.logical_exectors")
 local newRule=require("common.rule_define")
 
 local cmds={}
-local W={rules={},compiled={},lastSlots={},hot={},lastFull={},working=false,onYield=nil}
+local W={rules={},lastSlots={},hot={},lastFull={},working=false,onYield=nil}
 
 local function split(s,c)
   local r={}
@@ -23,68 +23,28 @@ local function addT(t,m)
   if type(m)=="table" then for k,v in pairs(m) do t[k]=v end end
 end
 
-local function compile(a)
-  local r=W.rules[a]
-  if not r then W.compiled[a]=nil return end
-  local c={L={},LN={},I={},bI=r.blacklist.ids or {},bL=r.blacklist.labels or {},lg=r.logicals or {},queries={}}
-  local seenQ={}
-  local function addQ(q,key)
-    if not seenQ[key] then seenQ[key]=true; c.queries[#c.queries+1]={q=q,k=key} end
-  end
-  for _,l in ipairs(r.whitelist.labels or {}) do
-    if type(l)=="string" and l~="" then
-      if string.find(l,"#",1,true) then
-        local p=split(l,"#")
-        if p[1] then
-          c.LN[p[1]]=c.LN[p[1]] or {}
-          for i=2,#p do
-            c.LN[p[1]][p[i]]=true
-            addQ({name=p[i],label=p[1]},"LN:"..p[1].."#"..p[i])
-          end
-        end
-      else
-        c.L[l]=true
-        addQ({label=l},"L:"..l)
-      end
-    end
-  end
-  for _,id in ipairs(r.whitelist.ids or {}) do
-    if type(id)=="string" and id~="" then
-      c.I[id]=true
-      if id:sub(-2)==".*" or id:sub(-2)==":*" then
-        local nm=id:sub(1,-3)
-        addQ({name=nm},"IW:"..nm)
-      else
-        local fi=IU.getItemFromId(id)
-        if fi then addQ(fi,"I:"..id) end
-      end
-    end
-  end
-  W.compiled[a]=c
-end
-
 function cmds.clear(d)
   local a=d.address
-  W.rules[a]=newRule(); W.compiled[a]=nil; W.hot[a]=nil; W.lastFull[a]=0
+  W.rules[a]=newRule(); W.hot[a]=nil; W.lastFull[a]=0
   W.lastSlots[a]={true,true,true,true,true,true,true,true,true}
 end
 
 function cmds.addOre(d)
-  W.rules[d.address]=W.rules[d.address] or newRule()
-  if d.rules and d.rules.whitelist then addA(W.rules[d.address].whitelist.labels,d.rules.whitelist.labels) end
-  W.hot[d.address]=nil; W.lastFull[d.address]=0
-  compile(d.address)
+  local a=d.address
+  W.rules[a]=W.rules[a] or newRule()
+  if d.rules and d.rules.whitelist then addA(W.rules[a].whitelist.labels,d.rules.whitelist.labels) end
+  W.hot[a]=nil; W.lastFull[a]=0
 end
 
 function cmds.addNormal(d)
-  W.rules[d.address]=W.rules[d.address] or newRule()
-  local rr,rm=W.rules[d.address],d.rules
+  local a=d.address
+  W.rules[a]=W.rules[a] or newRule()
+  local rr,rm=W.rules[a],d.rules
   if not rm then return end
   if rm.whitelist then addA(rr.whitelist.ids,rm.whitelist.ids); addA(rr.whitelist.labels,rm.whitelist.labels) end
   if rm.blacklist then addT(rr.blacklist.ids,rm.blacklist.ids); addT(rr.blacklist.labels,rm.blacklist.labels) end
   if rm.logicals then addA(rr.logicals,rm.logicals) end
-  W.hot[d.address]=nil; W.lastFull[d.address]=0
-  compile(d.address)
+  W.hot[a]=nil; W.lastFull[a]=0
 end
 
 function cmds.addBatch(d)
@@ -101,8 +61,9 @@ function cmds.addBatch(d)
   if d.blIds then addT(rr.blacklist.ids,d.blIds) end
   if d.blLabels then addT(rr.blacklist.labels,d.blLabels) end
   if d.logicals then addA(rr.logicals,d.logicals) end
-  compile(a)
-  if d.done then print(string.format("接口 %s 就绪: %d规则",a:sub(1,8),#(W.compiled[a] and W.compiled[a].queries or {}))) end
+  if d.done then
+    print(string.format("IF %s ready: %dL %dI",a:sub(1,8),#rr.whitelist.labels,#rr.whitelist.ids))
+  end
 end
 
 function W.updateRules(d) if d and d.method and cmds[d.method] then cmds[d.method](d) end end
@@ -117,46 +78,53 @@ end
 
 function W.setWorking(f) W.working=f end
 
-local function match(c,it)
-  if not it or not it.size or it.size<=0 then return false end
-  local l,ok,id=it.label,false,nil
-  if l then
-    if c.L[l] then ok=true
-    elseif c.LN[l] and it.name and c.LN[l][it.name] then
-      if it.name=="gregtech:gt.metaitem.01" then
-        local dm=it.damage or 0
-        if dm>=2000 and dm<3000 then ok=true end
-      else ok=true end
-    end
-  end
-  if not ok and next(c.I)~=nil then
-    id=IU.getId(it)
-    if c.I[id] or c.I[tostring(it.name)..":*"] then ok=true end
-  end
-  if not ok then return false end
-  if l and c.bL[l] then return false end
-  if next(c.bI)~=nil then id=id or IU.getId(it); if c.bI[id] then return false end end
-  return true
-end
-
--- 严禁使用 me.allItems()（GTNH OC NetworkContents.postChange 会触发 AE2 ItemList 重入崩服）
--- 仅使用主线程安全的 me.getItemsInNetwork(filter)
 function W.findSuit(me,fi,rules,cb)
   if W.onYield then W.onYield() end
   if not W.working then return false end
   local ok,res=pcall(me.getItemsInNetwork,fi)
   if not ok or type(res)~="table" then return false end
   local hit=false
+  local blI,blL=rules.blacklist.ids,rules.blacklist.labels
   for _,it in pairs(res) do
     if not W.working then break end
     if it and (it.size or 0)>0 then
-      local id=IU.getId(it)
-      if not rules.blacklist.ids[id] and not rules.blacklist.labels[it.label] then
-        cb(it); hit=true
-      end
+      local blocked=(it.label and blL[it.label])
+      if not blocked and next(blI)~=nil then blocked=blI[IU.getId(it)] end
+      if not blocked then cb(it); hit=true end
     end
   end
   return hit
+end
+
+local function queryLabel(me,l,rules,push)
+  if string.find(l,"#",1,true) then
+    local p=split(l,"#")
+    local lbl=p[1]
+    if not lbl then return false end
+    local any=false
+    for i=2,#p do
+      local modName=p[i]
+      W.findSuit(me,{name=modName,label=lbl},rules,function(it)
+        if modName=="gregtech:gt.metaitem.01" then
+          local dm=it.damage or 0
+          if dm>=2000 and dm<3000 then push(it); any=true end
+        else
+          push(it); any=true
+        end
+      end)
+    end
+    return any
+  end
+  return W.findSuit(me,{label=l},rules,push)
+end
+
+local function queryId(me,id,rules,push)
+  if id:sub(-2)==":*" then
+    return W.findSuit(me,{name=id:sub(1,-3)},rules,push)
+  end
+  local fi=IU.getItemFromId(id)
+  if not fi then return false end
+  return W.findSuit(me,fi,rules,push)
 end
 
 function W.work()
@@ -167,8 +135,8 @@ function W.work()
   local now=computer.uptime()
   for a in pairs(comp.list("me_interface")) do
     if not W.working then break end
-    local rules,c=W.rules[a],W.compiled[a]
-    if rules and c then
+    local rules=W.rules[a]
+    if rules then
       local me,its,seen=comp.proxy(a),{},{}
       local function push(it)
         local k=tostring(it.name)..":"..tostring(it.damage)..":"..tostring(it.label)
@@ -178,27 +146,27 @@ function W.work()
         end
       end
 
-      -- 冷热分层扫描：有 >=9 个热规则且距上次全扫不足 30 秒时，仅扫热规则（毫秒级完成）
-      local hotList=W.hot[a]
-      local doFull=(not hotList) or (#hotList<9) or ((now-(W.lastFull[a] or 0))>=30)
-      local scanList=doFull and c.queries or hotList
-      local newHot=doFull and {} or nil
+      local h=W.hot[a]
+      local doFull=(not h) or ((#h.L+#h.I)<9) or ((now-(W.lastFull[a] or 0))>=30)
+      local scanL=doFull and rules.whitelist.labels or h.L
+      local scanI=doFull and rules.whitelist.ids or h.I
+      local newH=doFull and {L={},I={}} or nil
 
-      for _,entry in ipairs(scanList) do
+      for _,l in ipairs(scanL) do
         if not W.working then break end
-        local matchedAny=false
-        W.findSuit(me,entry.q,rules,function(it)
-          if match(c,it) then push(it); matchedAny=true end
-        end)
-        if doFull and matchedAny then newHot[#newHot+1]=entry end
+        if queryLabel(me,l,rules,push) and doFull then newH.L[#newH.L+1]=l end
+      end
+      for _,id in ipairs(scanI) do
+        if not W.working then break end
+        if queryId(me,id,rules,push) and doFull then newH.I[#newH.I+1]=id end
       end
 
       if not W.working then break end
-      if doFull then W.hot[a]=newHot; W.lastFull[a]=computer.uptime() end
+      if doFull then W.hot[a]=newH; W.lastFull[a]=computer.uptime() end
 
-      if #c.lg>0 then
+      if #rules.logicals>0 then
         LE.setComponent(LE.COMPONENT_NAME.ME,me)
-        for _,rl in ipairs(c.lg) do
+        for _,rl in ipairs(rules.logicals) do
           if not W.working then break end
           local ok,r,ca=pcall(LR.eval,rl,LE.exector)
           if ok and r and ca then for _,mk in ipairs(ca.markedItems or {}) do W.findSuit(me,mk,rules,push) end end

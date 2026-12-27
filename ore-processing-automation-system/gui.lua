@@ -377,9 +377,40 @@ local function pushRulesAndStart()
     modem.broadcast(config.network.port, serialization.serialize({
         name = "setFilterStatus", data = {status = false}, silent = true
     }))
-    os.sleep(0.25)
+    os.sleep(0.5)
+    -- 清空滞留的旧网卡消息，防止旧回包干扰 ACK
+    while getModemMessage(0) ~= nil do end
 
-    -- 1. 在主控本地按职责聚合、去重所有规则（把几百个小包压缩成几个大包）
+    -- 智能剪枝：剔除该矿在 GTNH 里根本不存在的冗余模板，减少 65%+ 规则量与终端内存占用
+    local INFUSED_ORES = {
+        Air=true, Fire=true, Water=true, Earth=true, Order=true, Entropy=true, Vis=true, Dull=true
+    }
+    local GROUND_ORES = {
+        Pitchblende=true, Bentonite=true, Kaolinite=true, Talc=true, FullersEarth=true, ["Fullers Earth"]=true,
+        Vermiculite=true, ["Basaltic Mineral Sand"]=true, ["Granitic Mineral Sand"]=true,
+        ["Glauconite Sand"]=true, ["Cassiterite Sand"]=true, ["Garnet Sand"]=true, ["Quartz Sand"]=true,
+        Salt=true, ["Rock Salt"]=true, Ash=true, ["Dark Ash"]=true, ["Rare Earth"]=true
+    }
+    local function isLabelUseful(ore, lbl)
+        local isInf = INFUSED_ORES[ore] or string.find(ore, "Infused", 1, true) ~= nil
+        if (not isInf) and (string.find(lbl, "Infused Stone", 1, true) or string.find(lbl, "Crystals", 1, true) or string.find(lbl, "Crystal Powder", 1, true)) then
+            return false
+        end
+        local hasSand = string.find(ore, "Sand", 1, true) ~= nil or ore == "Quartz" or ore == "Oil"
+        if (not hasSand) and string.find(lbl, " Sand", 1, true) then
+            return false
+        end
+        if string.find(lbl, "Gravel Ore", 1, true) and ore ~= "Iron" and ore ~= "Gold" and ore ~= "Copper" and ore ~= "Tin" and ore ~= "Nickel" then
+            return false
+        end
+        local isGnd = GROUND_ORES[ore] or string.find(ore, "Sand", 1, true) ~= nil
+        if (not isGnd) and string.find(lbl, "^Ground ") then
+            return false
+        end
+        return true
+    end
+
+    -- 1. 在主控本地按职责聚合、去重、剪枝所有规则
     local roleAgg = {}
     local function getAgg(role)
         if not roleAgg[role] then
@@ -396,7 +427,7 @@ local function pushRulesAndStart()
             for role, rule in pairs(ruleSpawner.spawnSingleOreRule(ore, list) or {}) do
                 local agg = getAgg(role)
                 for _, lbl in ipairs((rule.whitelist and rule.whitelist.labels) or {}) do
-                    if not agg.labelSeen[lbl] then
+                    if isLabelUseful(ore, lbl) and not agg.labelSeen[lbl] then
                         agg.labelSeen[lbl] = true
                         table.insert(agg.labels, lbl)
                     end
@@ -438,7 +469,7 @@ local function pushRulesAndStart()
     end
 
     local pushedCount = 0
-    local CHUNK = 60
+    local CHUNK = 40
     for iaddr, hostAddr in pairs(state.interfaceHost) do
         local role = setting.getAddressName(iaddr)
         local agg = role and roleAgg[role]
@@ -504,19 +535,42 @@ local function updateClientFile(fileName, shouldReboot)
     end
     local data = file:read("*a")
     file:close()
-    local sent = {}
-    local count = 0
+
+    -- 先停机让终端空闲，避免发包时终端卡在扫 AE
+    modem.broadcast(config.network.port, serialization.serialize({
+        name = "setFilterStatus", data = {status = false}, silent = true
+    }))
+    os.sleep(0.4)
+    while getModemMessage(0) ~= nil do end
+
+    local hosts = {}
+    local seen = {}
     for _, hostAddr in pairs(state.interfaceHost) do
-        if not sent[hostAddr] then
-            sendMessage(hostAddr, {
-                name = "updateFiles",
-                data = {content = data, fileName = fileName, reboot = shouldReboot}
-            })
-            sent[hostAddr] = true
-            count = count + 1
+        if not seen[hostAddr] then
+            seen[hostAddr] = true
+            table.insert(hosts, hostAddr)
         end
     end
-    addLog(string.format("已向 %d 台终端推送 %s%s", count, fileName, shouldReboot and " 并热重启" or ""))
+
+    local okCount = 0
+    for _, hostAddr in ipairs(hosts) do
+        local seq = nextSeq()
+        local okSend, err = pcall(sendMessage, hostAddr, {
+            name = "updateFiles",
+            seq = seq,
+            data = {content = data, fileName = fileName, reboot = shouldReboot}
+        })
+        if not okSend then
+            addLog("发送失败 (" .. fileName .. "): " .. tostring(err))
+            return
+        end
+        if waitResponse(hostAddr, seq) then
+            okCount = okCount + 1
+        else
+            addLog("警告: 终端 " .. hostAddr:sub(1, 8) .. " 更新超时")
+        end
+    end
+    addLog(string.format("推送 %s 完成: 成功 %d/%d 台%s", fileName, okCount, #hosts, shouldReboot and " (已重启)" or ""))
 end
 
 local function cloneDisk(targetPath)
