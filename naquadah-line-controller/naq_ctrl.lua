@@ -75,6 +75,9 @@ local state = {
     ruleStatus = {},  -- [rule.id] = { code="RUN|READY|WAIT|MAX|NOPAT|OFF", detail="..." }
     cpuFree = 0,
     cpuTotal = 0,
+    cpuMaxStorage = 0,
+    failCooldown = {}, -- [rule.id] = uptime until retry
+    failReason = {},   -- [rule.id] = string
     -- 滚动偏移
     ruleScroll = 0,
     craftScroll = 0,
@@ -223,29 +226,71 @@ local function refreshNetwork()
 
     -- 3. 合成 CPU 状态
     local okC, cpus = pcall(me.getCpus)
-    local total, free = 0, 0
+    local total, free, maxStore = 0, 0, 0
     if okC and type(cpus) == "table" then
         for _, cpu in ipairs(cpus) do
             total = total + 1
-            if not cpu.busy then free = free + 1 end
+            local isBusy = cpu.busy
+            if isBusy == nil and cpu.cpu and cpu.cpu.isBusy then
+                local okB, b = pcall(cpu.cpu.isBusy)
+                if okB then isBusy = b end
+            end
+            if not isBusy then
+                free = free + 1
+                if (cpu.storage or 0) > maxStore then
+                    maxStore = cpu.storage or 0
+                end
+            end
         end
     end
     state.cpuTotal = total
     state.cpuFree = free
+    state.cpuMaxStorage = maxStore
 
-    -- 4. 清理已完成/已取消的任务
+    -- 4. 清理已完成/已取消的任务（并捕获 AE 拒单与自动降批）
+    local now = computer.uptime()
     for id, info in pairs(state.activeJobs) do
-        local done = true
+        local isDone, isCanceled, cancelReason = false, false, nil
         if info.job then
-            local okD, d = pcall(info.job.isDone)
-            local okX, x = pcall(info.job.isCanceled)
-            if okD and okX then
-                done = (d == true or x == true)
+            if info.job.isDone then
+                local okD, d = pcall(info.job.isDone)
+                if okD then isDone = (d == true) end
             end
+            if info.job.isCanceled then
+                local okX, x, reason = pcall(info.job.isCanceled)
+                if okX then
+                    isCanceled = (x == true)
+                    if reason then cancelReason = tostring(reason) end
+                end
+            end
+            if not isCanceled and info.job.hasFailed then
+                local okF, f = pcall(info.job.hasFailed)
+                if okF and f == true then isCanceled = true end
+            end
+        else
+            isDone = true
         end
-        -- 超时保护（30分钟）避免句柄失效卡住
-        if done or (computer.uptime() - (info.started or 0) > 1800) then
+
+        if isCanceled then
             state.activeJobs[id] = nil
+            local elapsed = now - (info.started or now)
+            if info.batches and info.batches > 1 and elapsed < 10 then
+                -- 大批量被拒（常见于 CPU 内存装不下流体样板），自动减半重试
+                local nextCap = math.max(1, math.floor(info.batches / 2))
+                if info.rule then info.rule._capBatch = nextCap end
+                addLog(string.format("[%s] x%d 被AE取消(%s)，降为最多x%d重试", id, info.batches, cancelReason or "CPU容量/缺料", nextCap))
+            else
+                state.failCooldown[id] = now + 10
+                state.failReason[id] = cancelReason or ("AE取消(请求:" .. fmtNum(info.reqAmt or 0) .. ")")
+                addLog(string.format("[%s] 下单失败! 请求%s被AE取消: %s", id, fmtNum(info.reqAmt or 0), cancelReason or "查CPU容量或样板缺料"))
+            end
+        elseif isDone or (now - (info.started or 0) > 1800) then
+            state.activeJobs[id] = nil
+            if isDone and info.rule and info.rule._capBatch then
+                -- 成功跑完后逐步恢复批量上限
+                info.rule._capBatch = nil
+            end
+            state.failReason[id] = nil
         end
     end
 end
@@ -283,7 +328,7 @@ local function evaluateAndSchedule()
                 state.ruleStatus[rule.id] = { code = "MAX", detail = "达上限 " .. fmtNum(rule.stopIf.max) }
             else
                 -- 计算原料能支撑的最大批次数
-                local batches = rule.maxBatch or 1
+                local batches = rule._capBatch or rule.maxBatch or 1
                 local shortMsg = nil
                 for _, inp in ipairs(rule.inputs or {}) do
                     local cur = getStock(inp.type, inp.label)
@@ -300,17 +345,25 @@ local function evaluateAndSchedule()
 
                 if batches <= 0 then
                     state.ruleStatus[rule.id] = { code = "WAIT", detail = shortMsg or "等料" }
+                elseif state.failCooldown[rule.id] and computer.uptime() < state.failCooldown[rule.id] then
+                    state.ruleStatus[rule.id] = { code = "FAIL", detail = state.failReason[rule.id] or "AE拒单" }
                 else
                     if state.autoRun and freeCpus > 0 then
                         local reqAmt = math.max(1, (craft.size or 1) * batches)
                         local okReq, job = pcall(craft.proxy.request, reqAmt)
                         if okReq and job then
-                            state.activeJobs[rule.id] = { job = job, batches = batches, started = computer.uptime() }
+                            state.activeJobs[rule.id] = {
+                                job = job,
+                                batches = batches,
+                                reqAmt = reqAmt,
+                                rule = rule,
+                                started = computer.uptime()
+                            }
                             freeCpus = freeCpus - 1
-                            state.ruleStatus[rule.id] = { code = "RUN", detail = "已下单 x" .. batches }
-                            addLog(string.format("[%s] 下单 x%d (%s)", rule.id, batches, rule.name))
+                            state.ruleStatus[rule.id] = { code = "RUN", detail = "已提交 x" .. batches .. " (" .. fmtNum(reqAmt) .. ")" }
+                            addLog(string.format("[%s] 提交 x%d (量:%s) %s", rule.id, batches, fmtNum(reqAmt), rule.name))
                         else
-                            state.ruleStatus[rule.id] = { code = "WAIT", detail = "下单被AE拒绝(CPU不足/缺辅料)" }
+                            state.ruleStatus[rule.id] = { code = "FAIL", detail = "request调用异常: " .. tostring(job) }
                         end
                     else
                         state.ruleStatus[rule.id] = {
@@ -340,8 +393,8 @@ local function drawHeader()
     local stBg = state.autoRun and C.green or C.red
     drawText(40, 2, stText, C.white, stBg)
 
-    local cpuTxt = string.format("空闲CPU:%d/%d  样板:%d", state.cpuFree, state.cpuTotal, #state.craftList)
-    drawText(57, 2, cpuTxt, C.muted, C.header)
+    local cpuTxt = string.format("CPU:%d/%d(最大%s) 板:%d", state.cpuFree, state.cpuTotal, fmtNum(state.cpuMaxStorage), #state.craftList)
+    drawText(55, 2, cpuTxt, C.muted, C.header)
 
     addButton(W - 9, 1, 9, 3, "退出", C.red, C.white, function()
         state.running = false
@@ -444,6 +497,7 @@ local function drawRulesTab()
         WAIT = C.btnBg,
         MAX = C.cyan,
         NOPAT = C.red,
+        FAIL = C.yellow,
         OFF = C.dim,
     }
     local badgeLabels = {
@@ -452,6 +506,7 @@ local function drawRulesTab()
         WAIT = "等料",
         MAX = "满仓",
         NOPAT = "缺板",
+        FAIL = "被拒",
         OFF = "停用",
     }
 
