@@ -286,10 +286,6 @@ local function refreshNetwork()
             end
         elseif isDone or (now - (info.started or 0) > 1800) then
             state.activeJobs[id] = nil
-            if isDone and info.rule and info.rule._capBatch then
-                -- 成功跑完后逐步恢复批量上限
-                info.rule._capBatch = nil
-            end
             state.failReason[id] = nil
         end
     end
@@ -434,9 +430,11 @@ local function drawSidebar()
         state.tab = "stock"
     end)
     sideBtn("↻ 刷新样板", C.cyan, function()
+        for _, r in ipairs(rules) do r._capBatch = nil end
+        state.failCooldown = {}
         refreshCraftables()
         evaluateAndSchedule()
-        addLog("已重新扫描 AE 样板: 共 " .. #state.craftList .. " 张")
+        addLog("已重扫 AE 样板(" .. #state.craftList .. "张)并重置批量上限")
     end)
 end
 
@@ -628,16 +626,20 @@ evaluateAndSchedule()
 addLog("硅岩三合一中控已就绪，请检查 [配方规则] 无缺板后点 [启动调度]")
 
 local lastTick = computer.uptime()
-local interval = cfg.interval or 2.0
+local lastUi = computer.uptime()
+local interval = cfg.interval or 0.4
+local uiInterval = cfg.uiInterval or 1.5
 local dirty = true
 
 while state.running do
     if dirty then
         redraw()
+        lastUi = computer.uptime()
         dirty = false
     end
 
-    local remain = math.max(0.1, interval - (computer.uptime() - lastTick))
+    local now = computer.uptime()
+    local remain = math.max(0.05, interval - (now - lastTick))
     local ev, _, x, y, dir = event.pull(remain)
 
     if ev == "touch" and x and y then
@@ -663,10 +665,13 @@ while state.running do
         end
     end
 
-    if computer.uptime() - lastTick >= interval then
-        lastTick = computer.uptime()
+    now = computer.uptime()
+    if now - lastTick >= interval then
+        lastTick = now
         evaluateAndSchedule()
-        dirty = true
+        if now - lastUi >= uiInterval then
+            dirty = true
+        end
     end
 end
 

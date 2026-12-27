@@ -8,8 +8,10 @@
 -- 4. LuV 阶段配置：共享大离心插【双 LuV 能源仓】即可跑 ZPM 超能硅岩土配方，三条线全部直接开跑！仅关闭 9100K 超能硅岩锭 (EBF-5)，保留半成品【硫酸超能硅岩粉】；后期换 9100K 线圈后在触屏一键开启 EBF-5 即可。
 
 return {
-    -- 扫描与调度周期（秒）
-    interval = 2.0,
+    -- 扫描与调度周期（秒）：0.4s 高频极速补单
+    interval = 0.4,
+    -- 屏幕刷新周期（秒）：与调度解耦，避免频繁重绘 GPU 拖慢调度
+    uiInterval = 1.5,
     -- 至少保留几个空闲合成 CPU 不被占满（0 = 允许用满全部 CPU）
     keepFreeCpus = 0,
 
@@ -48,7 +50,7 @@ return {
             enable = true,
             priority = 10,
             output = "Naquadahine Dust",
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "fluid", label = "Naquadah-Rich Solution", perBatch = 5000 },
                 { type = "item",  label = "Sodium Hydroxide Dust",  perBatch = 27 },
@@ -60,7 +62,7 @@ return {
             enable = true,
             priority = 10,
             output = "Concentrated Enriched-Naquadah Sludge Dust",
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "fluid", label = "Enriched-Naquadah-Rich Solution", perBatch = 10000 },
                 { type = "item",  label = "Sodium Hydroxide Dust",           perBatch = 60 },
@@ -72,7 +74,7 @@ return {
             enable = true,
             priority = 11,
             output = { "Low Quality Naquadah Solution", "Gallium Hydroxide Dust", "Antimony Dust" },
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "fluid", label = "Low Quality Naquadah Emulsion", perBatch = 10000 },
                 { type = "item",  label = "Sodium Hydroxide Dust",         perBatch = 27 },
@@ -84,7 +86,7 @@ return {
             enable = true,
             priority = 12,
             output = "Low Quality Naquadria Sulphate", -- fluid: lowQualityNaquadriaSolution
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "item",  label = "Low Quality Naquadria Sulphate Dust", perBatch = 3 },
                 { type = "fluid", label = "P-507",                               perBatch = 500, reserve = 4000 },
@@ -100,7 +102,7 @@ return {
             enable = true,
             priority = 20,
             output = "Hot Titanium Ingot",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item",  label = "Titanium Trifluoride Dust", perBatch = 4 },
                 { type = "fluid", label = "Hydrogen",                  perBatch = 3000 },
@@ -112,13 +114,13 @@ return {
             enable = true,
             priority = 21,
             output = "Antimony Pentafluoride Solution",
-            maxBatch = 4,
+            maxBatch = 32,
             inputs = {
                 { type = "item",  label = "Antimony Dust", perBatch = 8 },
                 { type = "fluid", label = "Ether",         perBatch = 1000 },
                 { type = "fluid", label = "Fluorine",      perBatch = 40000 },
             },
-            stopIf = { type = "fluid", label = "Antimony Pentafluoride", max = 64000 },
+            stopIf = { type = "fluid", label = "Antimony Pentafluoride", max = 256000 },
         },
         {
             id = "LCR-2",
@@ -126,12 +128,12 @@ return {
             enable = true,
             priority = 22,
             output = "Fluoroantimonic Acid",
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "fluid", label = "Antimony Pentafluoride", perBatch = 1000 },
                 { type = "fluid", label = "Hydrofluoric Acid",      perBatch = 1000 },
             },
-            stopIf = { type = "fluid", label = "Fluoroantimonic Acid", max = 128000 },
+            stopIf = { type = "fluid", label = "Fluoroantimonic Acid", max = 512000 },
         },
         {
             id = "LCR-16",
@@ -139,12 +141,12 @@ return {
             enable = true,
             priority = 23,
             output = "Hydrofluoric Acid",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "fluid", label = "Hydrogen", perBatch = 1000 },
                 { type = "fluid", label = "Fluorine", perBatch = 1000 },
             },
-            stopIf = { type = "fluid", label = "Hydrofluoric Acid", max = 64000 },
+            stopIf = { type = "fluid", label = "Hydrofluoric Acid", max = 256000 },
         },
         {
             id = "LCR-13",
@@ -152,13 +154,13 @@ return {
             enable = true,
             priority = 24,
             output = "Quicklime Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 -- 留 12 个钙粉给 LCR-11 还原磷酸铟，其余钙全部转回生石灰
                 { type = "item",  label = "Calcium Dust", perBatch = 1, reserve = 12 },
                 { type = "fluid", label = "Oxygen",       perBatch = 1000 },
             },
-            stopIf = { type = "item", label = "Quicklime Dust", max = 512 },
+            stopIf = { type = "item", label = "Quicklime Dust", max = 2048 },
         },
         {
             id = "LCR-14",
@@ -166,7 +168,7 @@ return {
             enable = true,
             priority = 25,
             output = { "Sulfuric Acid", "Sodium Dust" },
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item",  label = "Sodium Sulfate Dust", perBatch = 7 },
                 { type = "fluid", label = "Hydrogen",            perBatch = 2000 },
@@ -178,12 +180,12 @@ return {
             enable = true,
             priority = 26,
             output = "Sodium Hydroxide Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 -- 留 12 个钠粉给 LCR-10 还原氢氧化镓，其余钠全转成 NaOH
                 { type = "item", label = "Sodium Dust", perBatch = 1, reserve = 12 },
             },
-            stopIf = { type = "item", label = "Sodium Hydroxide Dust", max = 512 },
+            stopIf = { type = "item", label = "Sodium Hydroxide Dust", max = 2048 },
         },
 
         -- =====================================================
@@ -219,7 +221,7 @@ return {
             enable = true,
             priority = 30,
             output = "Hot Enriched Naquadah Ingot",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item", label = "Enriched-Naquadah Sulphate Dust", perBatch = 11 },
                 { type = "item", label = "Zinc Dust",                       perBatch = 2 },
@@ -231,7 +233,7 @@ return {
             enable = false, -- LuV 唯一无法烧的配方，默认关闭并保留半成品【硫酸超能硅岩粉】
             priority = 30,
             output = "Hot Naquadria Ingot",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item", label = "Naquadria Sulphate Dust", perBatch = 11 },
                 { type = "item", label = "Magnesium Dust",          perBatch = 2 },
@@ -243,13 +245,13 @@ return {
             enable = true,
             priority = 32,
             output = { "Naquadah-Adamantium Solution", "Fluorine-Rich Waste Liquid" },
-            maxBatch = 4,
+            maxBatch = 32,
             inputs = {
                 { type = "fluid", label = "Low Quality Naquadah Solution", perBatch = 36000 },
                 { type = "fluid", label = "P-507",                         perBatch = 4000 },
             },
             -- 防止中子活化器来不及消化导致溶液堆积
-            stopIf = { type = "fluid", label = "Naquadah-Adamantium Solution", max = 120000 },
+            stopIf = { type = "fluid", label = "Naquadah-Adamantium Solution", max = 480000 },
         },
         {
             id = "LCR-6",
@@ -257,12 +259,12 @@ return {
             enable = true,
             priority = 32,
             output = { "Naquadria-Rich Solution", "Barite Dust" },
-            maxBatch = 4,
+            maxBatch = 32,
             inputs = {
                 { type = "item",  label = "Low Quality Naquadria Phosphate Dust", perBatch = 10 },
                 { type = "fluid", label = "Sulfuric Acid",                        perBatch = 30000 },
             },
-            stopIf = { type = "fluid", label = "Naquadria-Rich Solution", max = 90000 },
+            stopIf = { type = "fluid", label = "Naquadria-Rich Solution", max = 360000 },
         },
 
         -- =====================================================
@@ -274,7 +276,7 @@ return {
             enable = true,
             priority = 40,
             output = { "Fluorspar Dust", "Waste Liquid" },
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "fluid", label = "Fluorine-Rich Waste Liquid", perBatch = 1500 },
                 { type = "item",  label = "Quicklime Dust",             perBatch = 40 },
@@ -286,7 +288,7 @@ return {
             enable = true,
             priority = 41,
             output = "Trinium Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item",  label = "Trinium Sulphate Dust", perBatch = 6 },
                 { type = "fluid", label = "Hydrogen",              perBatch = 2000 },
@@ -298,7 +300,7 @@ return {
             enable = true,
             priority = 41,
             output = "Zinc Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item",  label = "Zinc Sulfate Dust", perBatch = 6 },
                 { type = "fluid", label = "Hydrogen",          perBatch = 2000 },
@@ -310,7 +312,7 @@ return {
             enable = true,
             priority = 42,
             output = "Gallium Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item", label = "Gallium Hydroxide Dust", perBatch = 7 },
                 { type = "item", label = "Sodium Dust",            perBatch = 3 },
@@ -322,7 +324,7 @@ return {
             enable = true,
             priority = 42,
             output = "Indium Dust",
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item", label = "Indium Phosphate Dust", perBatch = 12 },
                 { type = "item", label = "Calcium Dust",          perBatch = 3 },
@@ -335,7 +337,7 @@ return {
             enable = true,
             priority = 43,
             output = { "Phosphate Dust", "Calcium Dust" },
-            maxBatch = 16,
+            maxBatch = 128,
             inputs = {
                 { type = "item", label = "Tricalcium Phosphate Dust", perBatch = 5 },
             },
@@ -350,12 +352,12 @@ return {
             enable = true,
             priority = 50,
             output = { "Low Quality Naquadah Emulsion", "Titanium Trifluoride Dust" },
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "item",  label = "Naquadah Oxide Mixture Dust", perBatch = 2 },
                 { type = "fluid", label = "Fluoroantimonic Acid",        perBatch = 3000, reserve = 6000 },
             },
-            stopIf = { type = "fluid", label = "Low Quality Naquadah Emulsion", max = 64000 },
+            stopIf = { type = "fluid", label = "Low Quality Naquadah Emulsion", max = 256000 },
         },
         {
             id = "LCR-5",
@@ -363,13 +365,13 @@ return {
             enable = true,
             priority = 51,
             output = { "Enriched-Naquadah-Rich Solution", "Trinium Sulphate Dust" },
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "item",  label = "Enriched-Naquadah Oxide Mixture Dust", perBatch = 4 },
                 { type = "fluid", label = "P-507",                                perBatch = 1000, reserve = 8000 },
                 { type = "fluid", label = "Sulfuric Acid",                        perBatch = 18000 },
             },
-            stopIf = { type = "fluid", label = "Enriched-Naquadah-Rich Solution", max = 64000 },
+            stopIf = { type = "fluid", label = "Enriched-Naquadah-Rich Solution", max = 256000 },
         },
         {
             id = "CENT-2",
@@ -377,12 +379,12 @@ return {
             enable = true,
             priority = 52,
             output = { "Low Quality Naquadria Phosphate Dust", "Indium Phosphate Dust" },
-            maxBatch = 8,
+            maxBatch = 64,
             inputs = {
                 { type = "item",  label = "Naquadria Oxide Mixture Dust", perBatch = 4 },
                 { type = "fluid", label = "Phosphoric Acid",              perBatch = 4000 },
             },
-            stopIf = { type = "item", label = "Low Quality Naquadria Phosphate Dust", max = 128 },
+            stopIf = { type = "item", label = "Low Quality Naquadria Phosphate Dust", max = 1024 },
         },
     }
 }
