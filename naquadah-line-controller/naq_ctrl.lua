@@ -163,12 +163,17 @@ local function refreshCraftables()
     local ok, list = pcall(me.getCraftables)
     if not ok or type(list) ~= "table" then return end
     for _, c in ipairs(list) do
-        local okS, st = pcall(c.getItemStack)
-        if okS and st and st.label then
-            local key = normLabel(st.label)
+        local getter = c.getStack or c.getItemStack
+        local okS, st = false, nil
+        if getter then
+            okS, st = pcall(getter)
+        end
+        if okS and st and (st.label or st.name) then
+            local lbl = st.label or st.name
+            local key = normLabel(lbl)
             local entry = {
                 proxy = c,
-                label = st.label,
+                label = lbl,
                 norm = key,
                 size = st.size or 1,
                 isFluid = (st.name == "ae2fc:fluid_drop"),
