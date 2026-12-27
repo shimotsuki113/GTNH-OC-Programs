@@ -318,7 +318,7 @@ return {
         },
         {
             id = "LCR-11",
-            name = "化反(C1): 磷酸铟 + 钙 -> 铟粉 + 磷酸三钙",
+            name = "化反(C2-3倍铟): 磷酸铟 + 钙 + 铟蜂窝 -> 6铟粉 + 磷酸三钙",
             enable = true,
             priority = 42,
             output = "Indium Dust",
@@ -326,6 +326,7 @@ return {
             inputs = {
                 { type = "item", label = "Indium Phosphate Dust", perBatch = 12 },
                 { type = "item", label = "Calcium Dust",          perBatch = 3 },
+                { type = "item", label = "Indium Comb",           perBatch = 8 },
             },
         },
         {
