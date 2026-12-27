@@ -76,6 +76,7 @@ local state = {
     cpuFree = 0,
     cpuTotal = 0,
     cpuMaxStorage = 0,
+    busyOutputs = {},  -- [lower(normLabel)] = true (从 AE 真实忙碌 CPU 读取，严防同产物重复占多CPU)
     failCooldown = {}, -- [rule.id] = uptime until retry
     failReason = {},   -- [rule.id] = string
     -- 滚动偏移
@@ -224,9 +225,10 @@ local function refreshNetwork()
         table.sort(state.rawFluids, function(a, b) return a.amt > b.amt end)
     end
 
-    -- 3. 合成 CPU 状态
+    -- 3. 合成 CPU 状态（同时采集所有忙碌 CPU 的 finalOutput，杜绝同配方重复占多 CPU）
     local okC, cpus = pcall(me.getCpus)
     local total, free, maxStore = 0, 0, 0
+    local busyOutputs = {}
     if okC and type(cpus) == "table" then
         for _, cpu in ipairs(cpus) do
             total = total + 1
@@ -240,12 +242,31 @@ local function refreshNetwork()
                 if (cpu.storage or 0) > maxStore then
                     maxStore = cpu.storage or 0
                 end
+            else
+                -- 记录该忙碌 CPU 正在合成的目标产物
+                if cpu.cpu and cpu.cpu.finalOutput then
+                    local okOut, fout = pcall(cpu.cpu.finalOutput)
+                    if okOut and type(fout) == "table" and (fout.label or fout.name) then
+                        busyOutputs[normLabel(fout.label or fout.name)] = true
+                    end
+                end
+                if cpu.cpu and cpu.cpu.activeItems then
+                    local okAct, aitems = pcall(cpu.cpu.activeItems)
+                    if okAct and type(aitems) == "table" then
+                        for _, ai in ipairs(aitems) do
+                            if type(ai) == "table" and (ai.label or ai.name) then
+                                busyOutputs[normLabel(ai.label or ai.name)] = true
+                            end
+                        end
+                    end
+                end
             end
         end
     end
     state.cpuTotal = total
     state.cpuFree = free
     state.cpuMaxStorage = maxStore
+    state.busyOutputs = busyOutputs
 
     -- 4. 清理已完成/已取消的任务（并捕获 AE 拒单与自动降批）
     local now = computer.uptime()
@@ -320,6 +341,9 @@ local function evaluateAndSchedule()
             local craft = findCraftable(rule.output)
             if not craft then
                 state.ruleStatus[rule.id] = { code = "NOPAT", detail = "缺样板: " .. outputDisplay(rule.output) }
+            elseif state.busyOutputs[craft.norm] then
+                -- AE 已经有 CPU 正在合成该产物，严格拒绝再分配第二个处理器！
+                state.ruleStatus[rule.id] = { code = "RUN", detail = "CPU合成中(已拦截重复下单)" }
             elseif rule.stopIf and getStock(rule.stopIf.type, rule.stopIf.label) >= (rule.stopIf.max or 0) then
                 state.ruleStatus[rule.id] = { code = "MAX", detail = "达上限 " .. fmtNum(rule.stopIf.max) }
             else
@@ -355,6 +379,7 @@ local function evaluateAndSchedule()
                                 rule = rule,
                                 started = computer.uptime()
                             }
+                            state.busyOutputs[craft.norm] = true
                             freeCpus = freeCpus - 1
                             state.ruleStatus[rule.id] = { code = "RUN", detail = "已提交 x" .. batches .. " (" .. fmtNum(reqAmt) .. ")" }
                             addLog(string.format("[%s] 提交 x%d (量:%s) %s", rule.id, batches, fmtNum(reqAmt), rule.name))

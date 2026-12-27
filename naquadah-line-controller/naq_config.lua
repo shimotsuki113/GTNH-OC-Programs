@@ -217,8 +217,8 @@ return {
         },
         {
             id = "EBF-4",
-            name = "高炉(7500K): 硫酸富集硅岩 + 锌 -> 热富集硅岩锭",
-            enable = true,
+            name = "[默认禁用] 高炉(7500K): 硫酸富集硅岩 + 锌 -> 热富集硅岩锭",
+            enable = false, -- 默认禁用，保留半成品【硫酸富集硅岩粉】；需要烧锭时在触屏一键启用
             priority = 30,
             output = "Hot Enriched Naquadah Ingot",
             maxBatch = 128,
