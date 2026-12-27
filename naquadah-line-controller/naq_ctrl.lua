@@ -11,6 +11,12 @@ local unicode = require("unicode")
 
 local cfg = require("naq_config")
 local gpu = component.gpu
+local uiInterval = cfg.uiInterval or 1.5
+local keepFree = cfg.keepFreeCpus or 0
+local targetSeconds = cfg.targetJobSeconds or 20
+local inletLow = cfg.inletLowFraction or 0.25
+-- 低水位优先派单后，给同机其他配方的正常竞争轮数。化反还有 14 条默认规则。
+local inletTurns = {["EBF-1"]=1, ["LCR-5"]=2, ["CENT-2"]=1}
 
 if not component.isAvailable("me_interface") then
     print("错误: 未检测到 ME 接口 (me_interface)！请用适配器紧贴硅岩子网的方块版 ME 接口。")
@@ -48,6 +54,11 @@ local C = {
 local rules = {}
 for i, r in ipairs(cfg.rules or {}) do
     r._idx = i
+    -- 旧配置直接按编号归组。不同实体机可显式指定不同的 machine。
+    r._machine = r.machine or r.id:match("^([A-Z]+)%-") or r.id
+    r._minBatch = math.max(1, math.min(r.maxBatch or 1, math.floor(r.minBatch or cfg.minBatch or 8)))
+    r._wait = r.batchWaitSeconds or cfg.batchWaitSeconds or 4
+    r._skips = 0
     if r.enable == nil then r.enable = true end
     table.insert(rules, r)
 end
@@ -71,14 +82,17 @@ local state = {
     rawFluids = {},   -- sorted list for stock tab
     craftMap = {},    -- [lower(normLabel)] = { proxy=c, label=..., size=... }
     craftList = {},   -- sorted list for craftables tab
-    activeJobs = {},  -- [rule.id] = { job=status, batches=N, started=uptime }
+    activeJobs = {},  -- 包括 AE 仍在计算、尚未绑定 CPU 的请求
     ruleStatus = {},  -- [rule.id] = { code="RUN|READY|WAIT|MAX|NOPAT|OFF", detail="..." }
     cpuFree = 0,
     cpuTotal = 0,
     cpuMaxStorage = 0,
-    busyOutputs = {},  -- [lower(normLabel)] = true (从 AE 真实忙碌 CPU 读取，严防同产物重复占多CPU)
-    failCooldown = {}, -- [rule.id] = uptime until retry
-    failReason = {},   -- [rule.id] = string
+    lastScan = -math.huge,
+    pending = 0,
+    completed = 0,
+    batches = {},
+    normalTurns = {},
+    rejected = 0,
     -- 滚动偏移
     ruleScroll = 0,
     craftScroll = 0,
@@ -179,8 +193,8 @@ local function refreshCraftables()
                 proxy = c,
                 label = lbl,
                 norm = key,
-                size = st.size or 1,
-                isFluid = (st.name == "ae2fc:fluid_drop"),
+                size = st.amount or st.size or 1,
+                isFluid = st.amount ~= nil or st.name == "ae2fc:fluid_drop",
             }
             state.craftMap[key] = entry
             table.insert(state.craftList, entry)
@@ -189,7 +203,7 @@ local function refreshCraftables()
     table.sort(state.craftList, function(a, b) return a.label < b.label end)
 end
 
-local function refreshNetwork()
+local function refreshStock()
     -- 1. 物品库存
     state.items = {}
     state.rawItems = {}
@@ -225,91 +239,130 @@ local function refreshNetwork()
         table.sort(state.rawFluids, function(a, b) return a.amt > b.amt end)
     end
 
-    -- 3. 合成 CPU 状态（同时采集所有忙碌 CPU 的 finalOutput，杜绝同配方重复占多 CPU）
-    local okC, cpus = pcall(me.getCpus)
-    local total, free, maxStore = 0, 0, 0
-    local busyOutputs = {}
-    if okC and type(cpus) == "table" then
-        for _, cpu in ipairs(cpus) do
-            total = total + 1
-            local isBusy = cpu.busy
-            if isBusy == nil and cpu.cpu and cpu.cpu.isBusy then
-                local okB, b = pcall(cpu.cpu.isBusy)
-                if okB then isBusy = b end
-            end
-            if not isBusy then
-                free = free + 1
-                if (cpu.storage or 0) > maxStore then
-                    maxStore = cpu.storage or 0
-                end
-            else
-                -- 记录该忙碌 CPU 正在合成的目标产物
-                if cpu.cpu and cpu.cpu.finalOutput then
-                    local okOut, fout = pcall(cpu.cpu.finalOutput)
-                    if okOut and type(fout) == "table" and (fout.label or fout.name) then
-                        busyOutputs[normLabel(fout.label or fout.name)] = true
-                    end
-                end
-                if cpu.cpu and cpu.cpu.activeItems then
-                    local okAct, aitems = pcall(cpu.cpu.activeItems)
-                    if okAct and type(aitems) == "table" then
-                        for _, ai in ipairs(aitems) do
-                            if type(ai) == "table" and (ai.label or ai.name) then
-                                busyOutputs[normLabel(ai.label or ai.name)] = true
-                            end
+    -- 任一类库存读失败都不能用空表代替，否则 stopIf 会失效。
+    return okI and type(items) == "table" and okF and type(fluids) == "table"
+end
+
+local function readCpus()
+    local ok, cpus = pcall(me.getCpus)
+    state.cpuTotal, state.cpuFree, state.cpuMaxStorage = 0, 0, 0
+    if not ok or type(cpus) ~= "table" then return nil end
+    for _, cpu in ipairs(cpus) do
+        if cpu.busy == nil and cpu.cpu and cpu.cpu.isBusy then
+            local okB, b = pcall(cpu.cpu.isBusy)
+            if okB then cpu.busy = b end
+        end
+        state.cpuTotal = state.cpuTotal + 1
+        if cpu.busy == false then
+            state.cpuFree = state.cpuFree + 1
+            state.cpuMaxStorage = math.max(state.cpuMaxStorage, cpu.storage or 0)
+        end
+    end
+    return cpus
+end
+
+-- 重启或有人手动下单时，本地没有对应的 job。没有合成监控器时
+-- finalOutput 会返回 nil，尚未投料的产物则只在 pendingItems 中。
+local function scanBusyOutputs(cpus, outputs)
+    local function mark(stack)
+        if type(stack) == "table" and (stack.label or stack.name) then
+            outputs[normLabel(stack.label or stack.name)] = true
+            return true
+        end
+    end
+    for _, c in ipairs(cpus) do
+        if c.busy ~= false then
+            local cpu, seen = c.cpu, false
+            if not cpu then return false end
+            for _, method in ipairs({"activeItems", "pendingItems"}) do
+                if cpu[method] then
+                    local ok, stacks = pcall(cpu[method])
+                    if ok and type(stacks) == "table" then
+                        for _, st in pairs(stacks) do
+                            if mark(st) then seen = true end
                         end
                     end
                 end
             end
+            if cpu.finalOutput then
+                local ok, st = pcall(cpu.finalOutput)
+                if ok and mark(st) then seen = true end
+            end
+            if not seen then return false end
         end
     end
-    state.cpuTotal = total
-    state.cpuFree = free
-    state.cpuMaxStorage = maxStore
-    state.busyOutputs = busyOutputs
+    return true
+end
 
-    -- 4. 清理已完成/已取消的任务（并捕获 AE 拒单与自动降批）
+local function retry(rule, reason, batches)
     local now = computer.uptime()
-    for id, info in pairs(state.activeJobs) do
-        local isDone, isCanceled, cancelReason = false, false, nil
-        if info.job then
-            if info.job.isDone then
-                local okD, d = pcall(info.job.isDone)
-                if okD then isDone = (d == true) end
-            end
-            if info.job.isCanceled then
-                local okX, x, reason = pcall(info.job.isCanceled)
-                if okX then
-                    isCanceled = (x == true)
-                    if reason then cancelReason = tostring(reason) end
-                end
-            end
-            if not isCanceled and info.job.hasFailed then
-                local okF, f = pcall(info.job.hasFailed)
-                if okF and f == true then isCanceled = true end
-            end
-        else
-            isDone = true
-        end
-
-        if isCanceled then
-            state.activeJobs[id] = nil
-            local elapsed = now - (info.started or now)
-            if info.batches and info.batches > 1 and elapsed < 10 then
-                -- 大批量被拒（常见于 CPU 内存装不下流体样板），自动减半重试
-                local nextCap = math.max(1, math.floor(info.batches / 2))
-                if info.rule then info.rule._capBatch = nextCap end
-                addLog(string.format("[%s] x%d 被AE取消(%s)，降为最多x%d重试", id, info.batches, cancelReason or "CPU容量/缺料", nextCap))
-            else
-                state.failCooldown[id] = now + 10
-                state.failReason[id] = cancelReason or ("AE取消(请求:" .. fmtNum(info.reqAmt or 0) .. ")")
-                addLog(string.format("[%s] 下单失败! 请求%s被AE取消: %s", id, fmtNum(info.reqAmt or 0), cancelReason or "查CPU容量或样板缺料"))
-            end
-        elseif isDone or (now - (info.started or 0) > 1800) then
-            state.activeJobs[id] = nil
-            state.failReason[id] = nil
+    local delay = 10
+    if batches then
+        state.rejected = state.rejected + 1
+        if batches > 1 then
+            -- AE 的拒单原因并不区分缺料与容量不足。先减半，成功后再试探恢复。
+            rule._capBatch = math.floor(batches / 2)
+            -- 首次拒单在下一次成功后试探回升；同一批量反复被拒才延缓试探。
+            rule._probeAt = now + (rule._lastRejected == batches and 30 or 0)
+            rule._lastRejected = batches
+            delay = 1
         end
     end
+    rule._retryAt, rule._reason = now + delay, tostring(reason or "AE拒单")
+    addLog(string.format("[%s] %s，%ds 后重试", rule.id, rule._reason, delay))
+end
+
+local function completed(info)
+    local r, n = info.rule, info.batches
+    local now = computer.uptime()
+    local elapsed = math.max(0.05, now - info.started)
+    state.completed = state.completed + 1
+    state.batches[r.id] = (state.batches[r.id] or 0) + n
+    -- 只从达到目标的订单学习。排队、缺料或补尾单不能把正常批量压到 1。
+    if targetSeconds > 0 and n >= (r._pace or r._minBatch) then
+        local estimate = math.floor(n * targetSeconds / elapsed + 0.5)
+        r._pace = math.max(r._minBatch, math.min(r.maxBatch or 1, n * 2, estimate))
+    end
+    if r._lastRejected and n >= r._lastRejected then r._lastRejected = nil end
+    if r._capBatch and n >= r._capBatch and now >= r._probeAt then
+        r._capBatch = math.min(r.maxBatch or 1, n * 2)
+        if r._capBatch >= (r.maxBatch or 1) then r._capBatch = nil end
+    end
+    addLog(string.format("[%s] 完成 x%d，%.1fs", r.id, n, elapsed))
+end
+
+local function pollJob(info)
+    local job, rule = info.job, info.rule
+    local ok, done, detail = pcall(job.isDone)
+    if not ok or done == nil then return false end
+    if done then
+        state.activeJobs[rule.id] = nil
+        completed(info)
+        return true
+    end
+    if detail == "computing" then return true end
+
+    local okC, canceled, reason = pcall(job.isCanceled)
+    if not okC or canceled == nil then return false end
+    if canceled then
+        state.activeJobs[rule.id] = nil
+        local known, failed, why = pcall(job.hasFailed)
+        if known and failed then
+            retry(rule, why or reason, info.batches)
+        else
+            retry(rule, reason or "任务取消")
+        end
+    elseif info.pending and reason ~= "computing" then
+        -- 部分 OC 版本不返回第二个值；仅在过渡期再确认一次。
+        if job.isComputing then
+            local okP, computing = pcall(job.isComputing)
+            if not okP or computing == nil then return false end
+            info.pending = computing
+        else
+            info.pending = false
+        end
+    end
+    return true
 end
 
 local function findCraftable(outputSpec)
@@ -328,71 +381,192 @@ local function outputDisplay(outputSpec)
     return tostring(outputSpec or "")
 end
 
-local function evaluateAndSchedule()
-    refreshNetwork()
-    local freeCpus = state.cpuFree - (cfg.keepFreeCpus or 0)
+local function outputBusy(spec, outputs)
+    if type(spec) ~= "table" then return outputs[normLabel(spec)] end
+    for _, name in ipairs(spec) do
+        if outputs[normLabel(name)] then return true end
+    end
+    return false
+end
 
-    for _, rule in ipairs(rules) do
-        if not rule.enable then
-            state.ruleStatus[rule.id] = { code = "OFF", detail = "已禁用" }
-        elseif state.activeJobs[rule.id] then
-            state.ruleStatus[rule.id] = { code = "RUN", detail = "合成中 x" .. tostring(state.activeJobs[rule.id].batches) }
+-- 本轮新订单和上轮仍在计算的订单共享一份预留表。已接单的原料由 AE 扣除。
+local function inputKey(input)
+    return (input.type or "item") .. ":" .. normLabel(input.label)
+end
+
+local function reserveInputs(held, info)
+    for _, input in ipairs(info.rule.inputs or {}) do
+        local key = inputKey(input)
+        held[key] = (held[key] or 0) + info.batches * (input.perBatch or 1)
+    end
+end
+
+local function availableBatches(rule, craft, held)
+    local batches = rule.maxBatch or 1
+    local goal = math.min(rule._minBatch, rule._capBatch or math.huge)
+    local limit
+    if targetSeconds > 0 then batches = math.min(batches, rule._pace or rule._minBatch) end
+    if rule._capBatch and rule._capBatch < batches then
+        batches, limit = rule._capBatch, "AE降批"
+    end
+    local stop = rule.stopIf
+    if stop then
+        local room = (stop.max or 0) - getStock(stop.type, stop.label)
+        if room <= 0 then return 0, "MAX", "达上限 " .. fmtNum(stop.max) end
+        -- 接近满仓时等消耗出一单的空间，避免每用掉一批就补一批。
+        local yield = stop.perBatch or (normLabel(stop.label) == craft.norm and craft.size)
+        if yield and yield > 0 then
+            local fit = math.ceil(room / yield)
+            local refill = math.min(goal, math.max(1, math.floor(stop.max / (2 * yield))))
+            if fit < refill then return 0, "MAX", "水位高，等可补 x" .. refill end
+            if fit < batches then batches, limit = fit, "水位" end
+        end
+    end
+    for _, input in ipairs(rule.inputs or {}) do
+        local usable = getStock(input.type, input.label) - (held[inputKey(input)] or 0) - (input.reserve or 0)
+        local need = input.perBatch or 1
+        if usable < need then
+            return 0, "WAIT", string.format("缺 %s (%s/%s)", input.label, fmtNum(math.max(0, usable)), fmtNum(need))
+        end
+        local count = math.floor(usable / need)
+        if count < batches then batches, limit = count, input.label end
+    end
+    -- 小量连续进料时短暂等料。不占用 CPU 和原料，截止时间不随每次补料顺延。
+    if state.autoRun and batches < goal and rule._wait > 0 then
+        local now = computer.uptime()
+        rule._fillUntil = rule._fillUntil or (now + rule._wait)
+        if now < rule._fillUntil then
+            return 0, "FILL", string.format("%d/%d 剩%.1fs %s", batches, goal,
+                rule._fillUntil - now, limit or "")
+        end
+    else
+        rule._fillUntil = nil
+    end
+    return batches, nil, limit
+end
+
+local function status(rule, code, detail)
+    state.ruleStatus[rule.id] = {code = code, detail = detail}
+    if code ~= "READY" and code ~= "FILL" then
+        rule._skips, rule._fillUntil = 0, nil
+    end
+end
+
+local function submit(rule, craft, batches, note)
+    local amount = craft.size * batches
+    local ok, job, reason = pcall(craft.proxy.request, amount)
+    if not ok or not job then
+        retry(rule, (ok and reason or job) or "request 调用失败")
+        status(rule, "FAIL", rule._reason)
+        return nil
+    end
+    local info = {job = job, rule = rule, batches = batches, started = computer.uptime(),
+                  output = craft.norm, pending = true, note = note}
+    state.activeJobs[rule.id] = info
+    local machine = rule._machine
+    state.normalTurns[machine] = inletTurns[rule.id] or math.max(0, (state.normalTurns[machine] or 0) - 1)
+    status(rule, "RUN", "计算中 x" .. batches .. note)
+    addLog(string.format("[%s] 提交 x%d%s (量:%s) %s", rule.id, batches, note, fmtNum(amount), rule.name))
+    return info
+end
+
+local function evaluateAndSchedule(periodic)
+    -- 满载时先看廉价的 CPU 总表。有空位立刻补单，否则只按屏幕周期做完整检查。
+    if periodic and state.pending == 0 and state.cpuFree <= keepFree
+        and computer.uptime() - state.lastScan < uiInterval then
+        if readCpus() and state.cpuFree <= keepFree then return end
+    end
+    local healthy = true
+    for _, r in ipairs(rules) do
+        local info = state.activeJobs[r.id]
+        if info and not pollJob(info) then healthy = false end
+    end
+    -- 任务状态查询会跨游戏 tick。按更新后的 CPU 和库存快照派单。
+    local cpus = readCpus()
+    state.lastScan = computer.uptime()
+    local held, occupied, outputs = {}, {}, {}
+    local running = 0
+    state.pending = 0
+    for _, info in pairs(state.activeJobs) do
+        occupied[info.rule._machine] = true
+        outputs[info.output] = true
+        if info.pending then
+            state.pending = state.pending + 1
+            reserveInputs(held, info)
         else
-            local craft = findCraftable(rule.output)
-            if not craft then
-                state.ruleStatus[rule.id] = { code = "NOPAT", detail = "缺样板: " .. outputDisplay(rule.output) }
-            elseif state.busyOutputs[craft.norm] then
-                -- AE 已经有 CPU 正在合成该产物，严格拒绝再分配第二个处理器！
-                state.ruleStatus[rule.id] = { code = "RUN", detail = "CPU合成中(已拦截重复下单)" }
-            elseif rule.stopIf and getStock(rule.stopIf.type, rule.stopIf.label) >= (rule.stopIf.max or 0) then
-                state.ruleStatus[rule.id] = { code = "MAX", detail = "达上限 " .. fmtNum(rule.stopIf.max) }
-            else
-                -- 计算原料能支撑的最大批次数
-                local batches = rule._capBatch or rule.maxBatch or 1
-                local shortMsg = nil
-                for _, inp in ipairs(rule.inputs or {}) do
-                    local cur = getStock(inp.type, inp.label)
-                    local usable = cur - (inp.reserve or 0)
-                    local need = inp.perBatch or 1
-                    local can = math.floor(usable / need)
-                    if can < batches then
-                        batches = can
-                        if can <= 0 then
-                            shortMsg = string.format("缺 %s (%s/%s)", inp.label, fmtNum(math.max(0, usable)), fmtNum(need))
-                        end
-                    end
-                end
+            running = running + 1
+        end
+    end
 
-                if batches <= 0 then
-                    state.ruleStatus[rule.id] = { code = "WAIT", detail = shortMsg or "等料" }
-                elseif state.failCooldown[rule.id] and computer.uptime() < state.failCooldown[rule.id] then
-                    state.ruleStatus[rule.id] = { code = "FAIL", detail = state.failReason[rule.id] or "AE拒单" }
-                else
-                    if state.autoRun and freeCpus > 0 then
-                        local reqAmt = math.max(1, (craft.size or 1) * batches)
-                        local okReq, job = pcall(craft.proxy.request, reqAmt)
-                        if okReq and job then
-                            state.activeJobs[rule.id] = {
-                                job = job,
-                                batches = batches,
-                                reqAmt = reqAmt,
-                                rule = rule,
-                                started = computer.uptime()
-                            }
-                            state.busyOutputs[craft.norm] = true
-                            freeCpus = freeCpus - 1
-                            state.ruleStatus[rule.id] = { code = "RUN", detail = "已提交 x" .. batches .. " (" .. fmtNum(reqAmt) .. ")" }
-                            addLog(string.format("[%s] 提交 x%d (量:%s) %s", rule.id, batches, fmtNum(reqAmt), rule.name))
-                        else
-                            state.ruleStatus[rule.id] = { code = "FAIL", detail = "request调用异常: " .. tostring(job) }
-                        end
-                    else
-                        state.ruleStatus[rule.id] = {
-                            code = "READY",
-                            detail = state.autoRun and ("待空闲CPU (可下x" .. batches .. ")") or ("就绪 (可下x" .. batches .. ")")
-                        }
-                    end
-                end
+    local free = state.cpuFree - keepFree - state.pending
+    local problem
+    if not healthy then
+        problem = "任务读取失败"
+    elseif not cpus then
+        problem = "CPU读取失败"
+    elseif state.cpuTotal - state.cpuFree > running then
+        if not scanBusyOutputs(cpus, outputs) then problem = "CPU产物未知" end
+    end
+    if not refreshStock() then problem = "库存读取失败" end
+    if problem then free = 0 end
+    state.problem = problem
+
+    -- 同一台机器只有一个在途订单。即便规则刚被禁用，存量任务也要占位到完成。
+    local queue = {}
+    for _, r in ipairs(rules) do
+        local info = state.activeJobs[r.id]
+        local craft = findCraftable(r.output)
+        local busy = outputBusy(r.output, outputs)
+        if busy then occupied[r._machine] = true end
+        if info then
+            status(r, "RUN", string.format("%s x%d 已过%ds", info.pending and "计算中" or "合成中",
+                info.batches, math.floor(state.lastScan - info.started)) .. info.note)
+        elseif not r.enable then
+            status(r, "OFF", "已禁用")
+        elseif not craft or craft.size <= 0 then
+            status(r, "NOPAT", "缺有效样板: " .. outputDisplay(r.output))
+        elseif busy then
+            status(r, "RUN", "AE已有任务")
+        elseif r._retryAt and state.lastScan < r._retryAt then
+            status(r, "FAIL", r._reason)
+        else
+            -- 正常轮次仍允许入口接单，不让没有其他任务的机器空等。
+            local stop = r.stopIf
+            local urgent = inletTurns[r.id] and stop and (state.normalTurns[r._machine] or 0) == 0
+                and getStock(stop.type, stop.label) < (stop.max or 0) * inletLow
+            queue[#queue+1] = {rule = r, craft = craft, urgent = urgent or false,
+                priority = (r.priority or 50) - 10 * r._skips}
+        end
+    end
+    -- 按实际让出的同机订单数提升优先级，轮询次数不影响排序。
+    table.sort(queue, function(a, b)
+        if a.urgent ~= b.urgent then return a.urgent end
+        if a.priority ~= b.priority then return a.priority < b.priority end
+        return a.rule._idx < b.rule._idx
+    end)
+    local dispatched = {}
+    for _, entry in ipairs(queue) do
+        local r, craft = entry.rule, entry.craft
+        local n, code, detail = availableBatches(r, craft, held)
+        if n <= 0 then
+            status(r, code, detail)
+        elseif outputBusy(r.output, outputs) then
+            status(r, "RUN", "同产物已有任务")
+        elseif occupied[r._machine] then
+            status(r, "READY", "等 " .. r._machine .. " 空闲")
+            if dispatched[r._machine] then r._skips = r._skips + 1 end
+        elseif not state.autoRun or free <= 0 then
+            status(r, "READY", problem or (state.autoRun and "等CPU" or "就绪") .. " x" .. n)
+        else
+            local note = entry.urgent and " 入口优先" or ""
+            if detail then note = note .. " 限:" .. detail end
+            local info = submit(r, craft, n, note)
+            if info then
+                reserveInputs(held, info)
+                occupied[r._machine], dispatched[r._machine] = true, true
+                outputs[craft.norm] = true
+                state.pending = state.pending + 1
+                free = free - 1
             end
         end
     end
@@ -414,7 +588,8 @@ local function drawHeader()
     local stBg = state.autoRun and C.green or C.red
     drawText(40, 2, stText, C.white, stBg)
 
-    local cpuTxt = string.format("CPU:%d/%d(最大%s) 板:%d", state.cpuFree, state.cpuTotal, fmtNum(state.cpuMaxStorage), #state.craftList)
+    local cpuTxt = string.format("空:%d/%d 算:%d", math.max(0, state.cpuFree - state.pending), state.cpuTotal, state.pending)
+    if W >= 95 then cpuTxt = cpuTxt .. " 最大" .. fmtNum(state.cpuMaxStorage) .. " 板:" .. #state.craftList end
     drawText(55, 2, cpuTxt, C.muted, C.header)
 
     addButton(W - 9, 1, 9, 3, "退出", C.red, C.white, function()
@@ -432,6 +607,7 @@ local function drawSidebar()
     end
 
     sideBtn("▶ 启动调度", state.autoRun and C.dim or C.green, function()
+        state.startedAt = state.startedAt or computer.uptime()
         state.autoRun = true
         addLog("已启动硅岩线自动调度！")
         evaluateAndSchedule()
@@ -455,8 +631,10 @@ local function drawSidebar()
         state.tab = "stock"
     end)
     sideBtn("↻ 刷新样板", C.cyan, function()
-        for _, r in ipairs(rules) do r._capBatch = nil end
-        state.failCooldown = {}
+        for _, r in ipairs(rules) do
+            r._capBatch, r._retryAt, r._pace = nil, nil, nil
+            r._lastRejected, r._fillUntil = nil, nil
+        end
         refreshCraftables()
         evaluateAndSchedule()
         addLog("已重扫 AE 样板(" .. #state.craftList .. "张)并重置批量上限")
@@ -464,7 +642,13 @@ local function drawSidebar()
 end
 
 local function drawOverviewTab()
-    drawText(MAIN_X, 5, "循环剂与核心原料水位 (3列实时监控)", C.white, C.bg)
+    local elapsed = state.startedAt and (computer.uptime() - state.startedAt) or 0
+    local summary = string.format("启动后 %.1f 分钟    完成 %d 单    AE拒单 %d", elapsed / 60, state.completed, state.rejected)
+    drawText(MAIN_X, 5, state.problem and ("暂停下单：" .. state.problem) or summary,
+        state.problem and C.yellow or C.white, C.bg, MAIN_W)
+    local b = state.batches
+    drawText(MAIN_X, 6, string.format("入口完成批次    普通 %d    富集 %d    超能 %d",
+        b["EBF-1"] or 0, b["LCR-5"] or 0, b["CENT-2"] or 0), C.muted, C.bg, MAIN_W)
 
     local cols = 3
     local cw = math.floor((MAIN_W - 2) / cols)
@@ -494,7 +678,7 @@ local function drawOverviewTab()
             elseif st.code == "NOPAT" then nNoPat = nNoPat + 1 end
         end
     end
-    local sumY = H - 12
+    local sumY = math.max(15, H - 12)
     fillRect(MAIN_X, sumY, MAIN_W, 1, C.border, C.white)
     drawText(MAIN_X + 1, sumY, string.format("规则:%d | 执行中:%d | 待触发:%d | 缺样板:%d", #rules, nRun, nReady, nNoPat), nNoPat > 0 and C.yellow or C.white, C.border, MAIN_W - 2)
 
@@ -516,6 +700,7 @@ local function drawRulesTab()
 
     local badgeColors = {
         RUN = C.accent,
+        FILL = C.purple,
         READY = C.green,
         WAIT = C.btnBg,
         MAX = C.cyan,
@@ -525,6 +710,7 @@ local function drawRulesTab()
     }
     local badgeLabels = {
         RUN = "运行",
+        FILL = "凑批",
         READY = "就绪",
         WAIT = "等料",
         MAX = "满仓",
@@ -539,7 +725,7 @@ local function drawRulesTab()
         local st = state.ruleStatus[r.id] or { code = "WAIT", detail = "" }
         local bg = badgeColors[st.code] or C.btnBg
         local tag = badgeLabels[st.code] or st.code
-        local line = string.format("[%s] %s | %s", tag, r.name, st.detail)
+        local line = string.format("[%s] %s %s | %s", tag, r.id, st.detail, r.name)
         addButton(MAIN_X, y, MAIN_W - 1, 1, line, bg, C.white, function()
             r.enable = not r.enable
             addLog(string.format("规则 [%s] 已%s", r.id, r.enable and "启用" or "禁用"))
@@ -653,7 +839,6 @@ addLog("硅岩三合一中控已就绪，请检查 [配方规则] 无缺板后�
 local lastTick = computer.uptime()
 local lastUi = computer.uptime()
 local interval = cfg.interval or 0.4
-local uiInterval = cfg.uiInterval or 1.5
 local dirty = true
 
 while state.running do
@@ -691,9 +876,9 @@ while state.running do
     end
 
     now = computer.uptime()
-    if now - lastTick >= interval then
+    if state.running and now - lastTick >= interval then
         lastTick = now
-        evaluateAndSchedule()
+        evaluateAndSchedule(true)
         if now - lastUi >= uiInterval then
             dirty = true
         end
