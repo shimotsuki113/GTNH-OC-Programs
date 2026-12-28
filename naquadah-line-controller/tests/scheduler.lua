@@ -323,6 +323,13 @@ local na, _, _, _, _, sodiumScreen = run(sulfate)
 print(("Sulfate recovery: %s x%d via %s"):format(na[1].label,na[1].amount,na[1].id))
 assert(#na == 1 and na[1].label == "Sodium Dust" and na[1].amount == 160)
 assert(sodiumScreen[24]:match("硫酸钠 560.*请求钠粉.*计算 x80"))
+-- Single-output patterns with all byproducts removed. The other LCRs only
+-- advertise zinc and trinium. Simulate three activations arriving at once.
+sulfate.outputs = {sodium}
+sulfate.stock["Sodium Sulfate Dust"] = 420
+local primaryOnly = run(sulfate)
+assert(#primaryOnly == 1 and primaryOnly[1].label == "Sodium Dust" and primaryOnly[1].amount == 120)
+print(("Sodium-only pattern: 420 sulfate -> %d sodium"):format(primaryOnly[1].amount))
 sulfate.width, sulfate.height = 80, 25
 sulfate.stock["Sodium Sulfate Dust"] = 140
 sodium.size = 0
