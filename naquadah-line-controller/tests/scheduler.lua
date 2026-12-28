@@ -3,6 +3,25 @@
 local baseline = arg[1] ~= "-" and arg[1] or nil
 local script = baseline or "naq_ctrl.lua"
 local function noop() end
+-- OC counts Chinese glyphs in two columns. Never cut a UTF-8 byte sequence mid-character.
+local glyph = "[%z\1-\127\194-\244][\128-\191]*"
+local unicode = {}
+function unicode.charWidth(c)
+    return c:byte() >= 228 and 2 or 1
+end
+function unicode.wlen(s)
+    local w = 0
+    for c in s:gmatch(glyph) do w = w + unicode.charWidth(c) end
+    return w
+end
+function unicode.len(s) return select(2, s:gsub(glyph, "")) end
+function unicode.sub(s, pos, last)
+    assert(pos == last)
+    for c in s:gmatch(glyph) do
+        pos = pos - 1
+        if pos == 0 then return c end
+    end
+end
 local function run(opt)
     local cfg = dofile(arg[2] or "naq_config.lua")
     local now, started, requests, calls = 0, nil, {}, 0
@@ -125,18 +144,38 @@ local function run(opt)
     local function resolution() return opt.width or 100, opt.height or 30 end
     local gpu = setmetatable({getResolution=resolution, maxResolution=resolution},
         {__index=function() return noop end})
+    local width, height = resolution()
+    local metrics = {writes=0, clears=0}
+    local touchIndex = 0
+    local function bounds(x, y, w, h)
+        if baseline then return end
+        assert(x >= 1 and y >= 1 and x+w-1 <= width and y+h-1 <= height,
+            ("out of bounds at %d,%d size %dx%d"):format(x,y,w,h))
+    end
+    function gpu.fill(x, y, w, h)
+        bounds(x,y,w,h)
+        if w == width and h == height then
+            display = {}
+            metrics.clears = metrics.clears + 1
+        end
+    end
     function gpu.set(x, y, value)
-        if x == 20 or (rulesOpened and x == 21) then display[y] = value end
+        bounds(x,y,unicode.wlen(value),1)
+        metrics.writes = metrics.writes + 1
+        display[y] = display[y] or {}
+        display[y][x] = value
     end
     local modules = {
         naq_config=cfg, component={me_interface=me, gpu=gpu, isAvailable=function() return true end},
         computer={uptime=function() return now end}, term={clear=noop, setCursor=noop},
-        unicode={wlen=function(s)
-            local _, extra = s:gsub("[\128-\191]", "")
-            return #s - extra / 2
-        end, len=string.len, sub=string.sub, charWidth=function() return 1 end},
+        unicode=unicode,
         event={pull=function(timeout)
             if not started then started = now return "touch", "screen", 4, 5 end
+            local touch = opt.touches and opt.touches[touchIndex + 1]
+            if touch then
+                touchIndex = touchIndex + 1
+                return "touch", "screen", touch[1], touch[2]
+            end
             if opt.rulesTab and not rulesOpened then
                 rulesOpened = true
                 return "touch", "screen", 4, 15
@@ -155,7 +194,13 @@ local function run(opt)
     local env = setmetatable({require=function(name) return assert(modules[name], name) end,
         print=noop}, {__index=_G})
     assert(loadfile(script, "t", env))()
-    return requests, rejected, completed, furnace, calls, display
+    local screen = {}
+    for y, row in pairs(display) do
+        local parts = {}
+        for x=20,width do if row[x] then parts[#parts+1] = row[x] end end
+        screen[y] = table.concat(parts)
+    end
+    return requests, rejected, completed, furnace, calls, screen, metrics
 end
 
 -- A renewable one-batch supply. Four CPUs, one serial machine per family.
@@ -379,7 +424,62 @@ assert(#other == 1 and other[1].id == "EBF-2")
 assert(#furnaceRun{seconds=1, external="Drop of Low Quality Naquadah Emulsion",configure=serial} == 0)
 local _, _, _, _, _, screen = run{patterns={["EBF-1"]=2000}, seconds=12, width=80, height=25,
     stock={["Fluoroantimonic Acid"]=12000, ["Naquadah Oxide Mixture Dust"]=128}}
-assert(screen[6]:match("普通 2 ") and screen[5]:match("完成 1 单"))
+assert(screen[12]:match("普通%s+128%s+2%s+2%s") and screen[4]:match("完成 1 单"))
+
+-- Home screen reads the same snapshot as the scheduler, including pending inputs.
+local function overview(opt)
+    local _, _, _, _, polls, rows, metrics = run(opt)
+    return rows, metrics, polls
+end
+local options = {seconds=0.1, patterns={["EBF-4"]=1, ["EBF-1"]=2000},
+    stock={["Sodium Hydroxide Dust"]=56, ["Enriched-Naquadah Sulphate Dust"]=165,
+           ["Zinc Dust"]=10, ["Fluoroantimonic Acid"]=6000, ["Naquadah Oxide Mixture Dust"]=70,
+           ["Antimony Pentafluoride"]=3500}}
+local home = overview(options)
+assert(home[7]:match("NaOH%s+56/912") and home[7]:match("!P%-507%s+0/52KL"))
+assert(home[14]:match("普通%s+70%s+0%s+0") and home[14]:match("缺氟锑酸"))
+assert(home[23]:match("粉够 15%s+可烧 5") and home[23]:match("已停用"))
+options.configure = function(cfg)
+    cfg.monitors[#cfg.monitors+1] = {name="补充项", type="item", label="Custom Dust", low=150}
+    for _, r in ipairs(cfg.rules) do
+        if r.id == "EBF-4" then r.enable = true end
+        if r.id == "AUTO-2" then r.enable = false end
+    end
+end
+options.width, options.height = 80, 25
+local small = overview(options)
+assert(small[6]:match("NaOH%s+56/432") and small[20]:match("凑批 5/8"))
+assert(small[7]:match("五氟化锑%s+3.5K/8KL"))
+options.stock["Zinc Dust"] = 20
+small = overview(options)
+assert(small[20]:match("粉够 7%s+可烧 2") and small[20]:match("计算 x8"))
+options.stock["Zinc Dust"] = 0
+small = overview(options)
+assert(small[20]:match("可烧 0") and small[20]:match("缺锌粉"))
+options.broken = "amount"
+small = overview(options)
+assert(small[4]:match("库存读取失败") and small[6]:match("NaOH%s+%-%-"))
+assert(not small[12]:match("缺") and small[20]:match("可烧 %-%-"))
+options.broken = nil
+options.touches = {{4,19}}
+local details = overview(options)
+assert(details[9]:match("NaOH%s+56%s+432%s+376%s+64"))
+options.touches = {{4,19},{32,23}}
+assert(overview(options)[21]:match("补充项%s+0%s+150%s+150%s+150"))
+options.touches = {{4,19},{4,9}}
+local returned = overview(options)
+assert(returned[6]:match("NaOH%s+56/432"))
+options.touches = {{4,11},{21,7},{4,9}}
+assert(overview(options)[6]:match("NaOH%s+56/216"))
+local idle = {seconds=10, stock={}, patterns={}}
+local _, writes, idleCalls = overview(idle)
+idle.configure = function(cfg) cfg.uiInterval = 100 end
+local _, static, staticCalls = overview(idle)
+assert(idleCalls == staticCalls and writes.clears == 2 and writes.writes <= static.writes+2)
+local long = overview{patterns={["LCR-16"]=1000}, seconds=12, duration=40,
+    stock={Hydrogen=90000, Fluorine=90000}}
+assert(long[19]:match("化反%s+1%s+0%s+LCR%-16 1%ds"))
+print(("Home screen: 80x25 and 100x30 passed, idle 10s extra GPU writes=%d"):format(writes.writes-static.writes))
 
 -- Sustained demand on every enabled rule, with ingredients replenished between scans.
 local line = {patterns={}, stock={}, single=true, seconds=150, cost=0.05}

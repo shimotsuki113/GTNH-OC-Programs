@@ -49,6 +49,10 @@ local C = {
     btnBg = 0x252F3F,
     btnActive = 0x2563EB,
     white = 0xFFFFFF,
+    healthy = 0x72E6BF,
+    low = 0xFFD166,
+    empty = 0xFF8383,
+    highlight = 0x7DD3FC,
 }
 
 -- 排序规则（按 priority 升序）
@@ -73,7 +77,7 @@ end)
 local state = {
     running = true,
     autoRun = false,
-    tab = "overview", -- overview | rules | craftables | stock
+    tab = "overview", -- overview | rules | craftables | stock | levels
     buttons = {},
     logs = {},
     -- 实时缓存
@@ -98,6 +102,7 @@ local state = {
     ruleScroll = 0,
     craftScroll = 0,
     stockScroll = 0,
+    levelScroll = 0,
     stockMode = "fluid", -- fluid | item
 }
 
@@ -267,7 +272,8 @@ local function refreshStock()
     end
 
     -- 任一类库存读失败都不能用空表代替，否则 stopIf 会失效。
-    return okI and type(items) == "table" and okF and type(fluids) == "table"
+    state.stockValid = okI and type(items) == "table" and okF and type(fluids) == "table"
+    return state.stockValid
 end
 
 local function readCpus()
@@ -613,6 +619,7 @@ local function evaluateAndSchedule(periodic)
         end
     end
     for _, entry in ipairs(deferred) do consider(entry, true) end
+    state.inputHeld = held -- 总览只读本轮预留，避免把计算中的用料算入下一单。
 end
 
 -- =====================
@@ -622,18 +629,36 @@ end
 local SIDE_W = 18
 local MAIN_X = SIDE_W + 2
 local MAIN_W = W - MAIN_X
+local roomy = H >= 28
+
+-- 总览各字段占用固定列。只写有变化的字段，补空格覆盖上次较长的值。
+local painted = {}
+local function field(x, y, width, value, fg, bg)
+    if y > H or width < 1 then return end
+    local key = y * W + x
+    local old = painted[key]
+    if old and old.value == value and old.fg == fg and old.bg == bg then return end
+    painted[key] = {value=value, fg=fg, bg=bg}
+    local shown = fitText(value, width)
+    drawText(x, y, shown .. string.rep(" ", width - unicode.wlen(shown)), fg, bg)
+end
+
+local function drawCpu()
+    local cpu = string.format("CPU 空%d/%d 计算%d", math.max(0, state.cpuFree - state.pending),
+        state.cpuTotal, state.pending)
+    if W >= 95 then
+        cpu = cpu .. "   样板 " .. #state.craftList
+        if state.cpuMaxStorage > 0 then cpu = cpu .. "   最大 " .. fmtNum(state.cpuMaxStorage) end
+    end
+    field(46, 2, W - 56, cpu, C.text, C.header)
+end
 
 local function drawHeader()
     fillRect(1, 1, W, 3, C.header, C.white)
-    drawText(3, 2, "GTNH 硅岩三合一中控 [单步样板调度]", C.white, C.header)
-
-    local stText = state.autoRun and " ● 调度运行中 " or " ○ 已暂停 "
+    drawText(3, 2, "GTNH  /  硅岩三线中控", C.white, C.header)
+    local stText = state.autoRun and "  调度运行中  " or "  调度已暂停  "
     local stBg = state.autoRun and C.green or C.red
-    drawText(40, 2, stText, C.white, stBg)
-
-    local cpuTxt = string.format("空:%d/%d 算:%d", math.max(0, state.cpuFree - state.pending), state.cpuTotal, state.pending)
-    if W >= 95 then cpuTxt = cpuTxt .. " 最大" .. fmtNum(state.cpuMaxStorage) .. " 板:" .. #state.craftList end
-    drawText(55, 2, cpuTxt, C.muted, C.header)
+    drawText(27, 2, stText, C.white, stBg)
 
     addButton(W - 9, 1, 9, 3, "退出", C.red, C.white, function()
         state.running = false
@@ -682,54 +707,259 @@ local function drawSidebar()
         evaluateAndSchedule()
         addLog("已重扫 AE 样板(" .. #state.craftList .. "张)并重置批量上限")
     end)
+    if y + btnH - 1 <= H then
+        sideBtn("水位明细", state.tab == "levels" and C.btnActive or C.btnBg, function()
+            state.tab = "levels"
+        end)
+    end
+end
+
+-- 水位只作显示。把启用的每条用料规则各备一单，公共保底取最大值，只加一次。
+local levels, byKey, byId = {}, {}, {}
+local function addLevel(name, label, kind, low)
+    local key = (kind or "fluid") .. ":" .. normLabel(label)
+    local m = byKey[key]
+    if not m then
+        m = {name=name, label=label, type=kind or "fluid", key=key}
+        levels[#levels+1], byKey[key] = m, m
+    end
+    m.low = low or 0
+end
+addLevel("氟锑酸", "Fluoroantimonic Acid")
+addLevel("P-507", "P-507")
+addLevel("NaOH", "Sodium Hydroxide Dust", "item")
+addLevel("五氟化锑", "Antimony Pentafluoride")
+addLevel("硫酸", "Sulfuric Acid")
+addLevel("钠粉", "Sodium Dust", "item")
+addLevel("氢氟酸", "Hydrofluoric Acid")
+addLevel("磷酸", "Phosphoric Acid")
+addLevel("生石灰", "Quicklime Dust", "item")
+addLevel("锑粉", "Antimony Dust", "item")
+addLevel("氟气", "Fluorine")
+addLevel("钙粉", "Calcium Dust", "item")
+addLevel("乙醚", "Ether")
+addLevel("氢气", "Hydrogen")
+addLevel("氧气", "Oxygen")
+local overviewCount = #levels
+addLevel("富集硫酸粉", "Enriched-Naquadah Sulphate Dust", "item")
+addLevel("锌粉", "Zinc Dust", "item")
+for _, m in ipairs(cfg.monitors or {}) do
+    addLevel(m.name or m.label, m.label, m.type or "item", m.low)
+end
+local function updateReferences()
+    for _, m in ipairs(levels) do m.need, m.reserve = 0, 0 end
+    for _, r in ipairs(rules) do
+        byId[r.id] = r
+        if r.enable then
+            for _, input in ipairs(r.inputs or {}) do
+                local m = byKey[inputKey(input)]
+                if m then
+                    m.need = m.need + (input.perBatch or 1) * r._minBatch
+                    m.reserve = math.max(m.reserve, input.reserve or 0)
+                end
+            end
+        end
+    end
+    for _, m in ipairs(levels) do m.ref = math.max(m.low, m.need + m.reserve) end
+end
+updateReferences()
+
+local function pad(s, width, right)
+    local text = fitText(s, width)
+    local space = string.rep(" ", width - unicode.wlen(text))
+    return right and space .. text or text .. space
+end
+
+local function short(n)
+    if n == nil then return "--" end
+    if n < 1000 or (n < 10000 and n%100 ~= 0) then return tostring(math.floor(n)) end
+    -- 向下取一位小数，避免把 29999 / 30000 显示成已达标。
+    local scale, unit = 1000, "K"
+    if n >= 1e9 then scale, unit = 1e9, "G"
+    elseif n >= 1e6 then scale, unit = 1e6, "M" end
+    local tenth = math.floor(n*10/scale)
+    return math.floor(tenth/10) .. (tenth%10 == 0 and "" or "." .. (tenth%10)) .. unit
+end
+
+local function reading(m)
+    if not state.stockValid then return nil, C.muted, "?" end
+    local qty = getStock(m.type, m.label)
+    if m.ref == 0 then return qty, C.text, " " end
+    if qty == 0 then return qty, C.empty, "!" end
+    if qty < m.ref then return qty, C.low, "-" end
+    return qty, C.healthy, " "
+end
+
+local function drawLevelsTab()
+    drawText(MAIN_X, 5, "原料水位   参考量取备料量与配置低线的较大值", C.white, C.bg, MAIN_W)
+    local function row(y, name, qty, ref, gap, low, color, bg)
+        local width = math.floor((MAIN_W - 16) / 4)
+        local line = pad(name, MAIN_W - 4*width) .. pad(qty, width, true) .. pad(ref, width, true)
+            .. pad(gap, width, true) .. pad(low, width, true)
+        drawText(MAIN_X, y, line, color, bg)
+    end
+    row(6, "原料 / 单位", "库存", "参考量", "缺口", "配置低线", C.highlight, C.border)
+    local visible = H - 10
+    local maxScroll = math.max(0, #levels - visible)
+    state.levelScroll = math.min(maxScroll, state.levelScroll)
+    for i = 1, math.min(visible, #levels - state.levelScroll) do
+        local m = levels[i + state.levelScroll]
+        local qty, color = reading(m)
+        row(6+i, m.name .. (m.type == "fluid" and " L" or ""), qty or "--", m.ref,
+            qty and math.max(0, m.ref - qty) or "--", m.low, color, i%2 == 0 and C.panel or C.bg)
+    end
+    addButton(MAIN_X, H-2, 10, 1, "上滚", C.btnBg, C.white, function()
+        state.levelScroll = math.max(0, state.levelScroll - 5)
+    end)
+    addButton(MAIN_X+11, H-2, 10, 1, "下滚", C.btnBg, C.white, function()
+        state.levelScroll = math.min(maxScroll, state.levelScroll + 5)
+    end)
+    drawText(MAIN_X+23, H-2, "每条启用配方按起始批量备一单", C.muted, C.bg, MAIN_W-23)
+end
+
+local inlets = {{"普通","EBF-1"}, {"富集","LCR-5"}, {"超能","CENT-2"}}
+local groups = {
+    {"化反","LCR", "低质液","Low Quality Naquadah Solution", "含氟废液","Fluorine-Rich Waste Liquid"},
+    {"高炉","EBF", "硫酸粉","Enriched-Naquadah Sulphate Dust", "锌粉","Zinc Dust", "item","item"},
+    {"高压釜","AUTO", "普富液","Naquadah-Rich Solution", "富集液","Enriched-Naquadah-Rich Solution"},
+    {"离心","CENT", "乳液","Low Quality Naquadah Emulsion", "磷酸三钙","Tricalcium Phosphate Dust", "fluid","item"},
+}
+local gateNames = {NOPAT="缺样板", NOQTY="核对产量", OFF="已停用", MAX="水位高",
+    RUN="AE已有任务", FAIL="等待重试", FILL="凑批", READY="就绪", WAIT="等料"}
+
+-- 仅按用料估算下一单的可投批数。不要在绘制时调用会推进凑批计时的 availableBatches。
+local function capacity(r)
+    if not r or not state.stockValid then return nil end
+    local count, first, missing
+    for i, input in ipairs(r.inputs or {}) do
+        local key = inputKey(input)
+        local usable = getStock(input.type, input.label) - (state.inputHeld[key] or 0) - (input.reserve or 0)
+        local n = math.max(0, math.floor(usable / (input.perBatch or 1)))
+        if i == 1 then first = n end
+        if n == 0 and not missing then
+            missing = byKey[key] and byKey[key].name or (i == 1 and "土粉" or "原料")
+        end
+        count = math.min(count or n, n)
+    end
+    return count, first, missing
+end
+
+local function gate(id, missing)
+    local job, st = state.activeJobs[id], state.ruleStatus[id]
+    if not st then return "未配置", C.muted end
+    if job then return (job.pending and "计算 " or "在途 ") .. "x" .. job.batches, C.highlight end
+    local code = st.code
+    if not state.stockValid and (code == "WAIT" or code == "READY") then return "库存未知", C.muted end
+    if code == "WAIT" and missing then return "缺" .. missing, C.low end
+    if code == "READY" then return state.autoRun and "待派" or "就绪", C.healthy end
+    if code == "FILL" then return "凑批 " .. (st.detail:match("^%d+/%d+") or ""), C.low end
+    local warn = code == "NOPAT" or code == "NOQTY" or code == "FAIL"
+    return gateNames[code] or code, warn and C.empty or C.muted
 end
 
 local function drawOverviewTab()
-    local elapsed = state.startedAt and (computer.uptime() - state.startedAt) or 0
-    local summary = string.format("启动后 %.1f 分钟    完成 %d 单    AE拒单 %d", elapsed / 60, state.completed, state.rejected)
-    drawText(MAIN_X, 5, state.problem and ("暂停下单：" .. state.problem) or summary,
-        state.problem and C.yellow or C.white, C.bg, MAIN_W)
-    local b = state.batches
-    drawText(MAIN_X, 6, string.format("入口完成批次    普通 %d    富集 %d    超能 %d",
-        b["EBF-1"] or 0, b["LCR-5"] or 0, b["CENT-2"] or 0), C.muted, C.bg, MAIN_W)
-
-    local cols = 3
-    local cw = math.floor((MAIN_W - 2) / cols)
-    local mons = cfg.monitors or {}
-    for i, m in ipairs(mons) do
-        local col = (i - 1) % cols
-        local row = math.floor((i - 1) / cols)
-        local bx = MAIN_X + col * (cw + 1)
-        local by = 7 + row * 3
-        if by + 1 < H - 10 then
-            local amt = getStock(m.type, m.label)
-            local isLow = (m.low or 0) > 0 and amt < m.low
-            local unit = (m.type == "fluid") and "L" or ""
-            fillRect(bx, by, cw, 2, isLow and C.yellow or C.panel, C.white)
-            drawText(bx + 1, by, m.name, isLow and C.white or C.muted, isLow and C.yellow or C.panel, cw - 2)
-            drawText(bx + 1, by + 1, fmtNum(amt) .. unit, C.white, isLow and C.yellow or C.panel, cw - 2)
-        end
-    end
-
-    -- 规则汇总状态条
-    local nRun, nReady, nNoPat = 0, 0, 0
+    local now = computer.uptime()
+    local elapsed = state.startedAt and (now - state.startedAt) or 0
+    local stats, missing, unknown = {}, 0, 0
+    for _, g in ipairs(groups) do stats[g[2]] = {jobs=0, ready=0} end
     for _, r in ipairs(rules) do
-        local st = state.ruleStatus[r.id]
-        if st then
-            if st.code == "RUN" then nRun = nRun + 1
-            elseif st.code == "READY" then nReady = nReady + 1
-            elseif st.code == "NOPAT" then nNoPat = nNoPat + 1 end
+        local st, job = state.ruleStatus[r.id], state.activeJobs[r.id]
+        local group = stats[r.id:match("^([A-Z]+)%-")]
+        if st.code == "NOPAT" then missing = missing + 1 end
+        if st.code == "NOQTY" then unknown = unknown + 1 end
+        if group then
+            if st.code == "READY" then group.ready = group.ready + 1 end
+            if job then
+                group.jobs = group.jobs + 1
+                if not group.oldest or job.started < group.oldest.started then group.oldest = job end
+            end
         end
     end
-    local sumY = math.max(15, H - 12)
-    fillRect(MAIN_X, sumY, MAIN_W, 1, C.border, C.white)
-    drawText(MAIN_X + 1, sumY, string.format("规则:%d | 执行中:%d | 待触发:%d | 缺样板:%d", #rules, nRun, nReady, nNoPat), nNoPat > 0 and C.yellow or C.white, C.border, MAIN_W - 2)
+    local function line(y, text, fg, bg)
+        field(MAIN_X, y, MAIN_W, text, fg or C.highlight, bg or C.border)
+    end
+    local function qty(kind, label)
+        if state.stockValid then return getStock(kind, label) end
+    end
+    local top = roomy and 5 or 4
+    local summary = string.format(" %.1f 分钟   完成 %d 单   拒单 %d   缺板 %d   核量 %d",
+        elapsed / 60, state.completed, state.rejected, missing, unknown)
+    line(top, state.problem and (" 暂停下单    " .. state.problem) or summary,
+        state.problem and C.empty or (missing+unknown > 0 and C.low or C.white), C.bg)
+    line(top+1, " 关键水位    库存 / 参考量     ! 耗尽    - 偏低    L 流体")
+    local cw = math.floor((MAIN_W+1) / 3)
+    for i = 1, overviewCount do
+        local m = levels[i]
+        local col, row = (i-1)%3, math.floor((i-1)/3)
+        local width = col == 2 and MAIN_W-2*cw or cw-1
+        local amount, color, mark = reading(m)
+        local label = mark .. m.name
+        local unit = m.type == "fluid" and "L" or ""
+        local room = width - unicode.wlen(label)
+        local value = short(amount) .. unit
+        local pair = short(amount) .. "/" .. short(m.ref) .. unit
+        if amount and m.ref > 0 and #pair < room then value = pair end
+        field(MAIN_X + col*cw, top+2+row, width, label .. pad(value, room, true), color, C.panel)
+    end
 
-    -- 日志区
-    local logTop = sumY + 2
-    drawText(MAIN_X, logTop - 1, "实时调度日志:", C.muted, C.bg)
-    for i = 1, math.min(#state.logs, H - logTop) do
-        drawText(MAIN_X, logTop + i - 1, "> " .. state.logs[i], C.text, C.bg, MAIN_W)
+    local inletY = top + (roomy and 8 or 7)
+    local extra = math.floor((MAIN_W - 60) / 5)
+    local function inlet(y, name, raw, count, done, buffer, statusText, color)
+        local bg = y == inletY and C.border or (y%2 == 0 and C.panel or C.bg)
+        local left = pad(" " .. name, 6+extra) .. pad(raw, 7+extra, true)
+            .. pad(count, 8+extra, true) .. pad(done, 8+extra, true) .. pad(buffer, 15+extra, true)
+        local width = unicode.wlen(left)
+        field(MAIN_X, y, width, left, y == inletY and C.highlight or C.text, bg)
+        field(MAIN_X+width, y, MAIN_W-width, "   " .. statusText, color, bg)
+    end
+    inlet(inletY, "入口", "土粉", "可投批", "已完批", "产物/上限", "状态", C.highlight)
+    for i, entry in ipairs(inlets) do
+        local id = entry[2]
+        local r = byId[id]
+        local raw = r and r.inputs and r.inputs[1]
+        local stop = r and r.stopIf
+        local count, _, lack = capacity(r)
+        local buffer = stop and short(qty(stop.type, stop.label)) .. "/" .. short(stop.max)
+            .. (stop.type == "fluid" and "L" or "") or "--"
+        inlet(inletY+i, entry[1], short(raw and qty(raw.type, raw.label)), short(count),
+            short(state.batches[id] or 0), buffer, gate(id, lack))
+    end
+
+    local machineY = inletY + (roomy and 5 or 4)
+    local function machine(y, name, jobs, ready, oldest, a, b)
+        local left = pad(" " .. name, 7+extra) .. pad(jobs, 5+extra, true) .. pad(ready, 5+extra, true)
+            .. " " .. pad(oldest, 12+extra)
+        local width = unicode.wlen(left)
+        local bg = y == machineY and C.border or (y%2 == 0 and C.panel or C.bg)
+        local fg = y == machineY and C.highlight or C.text
+        field(MAIN_X, y, width, left, fg, bg)
+        field(MAIN_X+width, y, MAIN_W-width, pad(a, math.floor((MAIN_W-width)/2)) .. b, fg, bg)
+    end
+    machine(machineY, "AE订单", "在途", "待派", "最久未完", "中间料", "配套库存")
+    for i, g in ipairs(groups) do
+        local group = stats[g[2]]
+        local j = group.oldest
+        local age = j and math.floor(now-j.started) or 0
+        local oldest = j and (j.rule.id .. " " .. (age < 1000 and age .. "s" or math.floor(age/60) .. "m")) or "--"
+        local function stock(name, label, kind)
+            return name .. " " .. short(qty(kind or "fluid", label)) .. (kind == "item" and "" or "L")
+        end
+        machine(machineY+i, g[1], group.jobs, group.ready, oldest,
+            stock(g[3],g[4],g[7]), stock(g[5],g[6],g[8]))
+    end
+    local burn, powder, lack = capacity(byId["EBF-4"])
+    local tag, color = gate("EBF-4", lack)
+    local burnY = machineY + 5
+    local gap = W >= 95 and "    " or "  "
+    local detail = " EBF-4 富集锭" .. gap .. "粉够 " .. short(powder) .. gap .. "可烧 " .. short(burn)
+        .. gap .. "已烧 " .. short(state.batches["EBF-4"] or 0)
+    field(MAIN_X, burnY, MAIN_W-13, detail, C.white, C.header)
+    field(MAIN_X+MAIN_W-13, burnY, 13, tag, color, C.header)
+
+    local logY = burnY + (roomy and 2 or 1)
+    line(logY, " 最近调度")
+    for i = 1, H-logY do
+        line(logY+i, state.logs[i] and (" " .. state.logs[i]) or "", i == 1 and C.text or C.muted, C.bg)
     end
 end
 
@@ -773,6 +1003,7 @@ local function drawRulesTab()
         local line = string.format("[%s] %s %s | %s", tag, r.id, st.detail, r.name)
         addButton(MAIN_X, y, MAIN_W - 1, 1, line, bg, C.white, function()
             r.enable = not r.enable
+            updateReferences()
             addLog(string.format("规则 [%s] 已%s", r.id, r.enable and "启用" or "禁用"))
             evaluateAndSchedule()
         end, true)
@@ -858,11 +1089,17 @@ local function drawStockTab()
     drawText(MAIN_X + 23, H - 2, string.format("共 %d 种", #list), C.muted, C.bg)
 end
 
+local previousTab, previousRun
 local function redraw()
-    state.buttons = {}
-    fillRect(1, 1, W, H, C.bg, C.text)
-    drawHeader()
-    drawSidebar()
+    -- 总览没有动态按钮；换页或切换调度时才需要重建按钮和静态背景。
+    if state.tab ~= "overview" or previousTab ~= state.tab or previousRun ~= state.autoRun then
+        previousTab, previousRun = state.tab, state.autoRun
+        state.buttons, painted = {}, {}
+        fillRect(1, 1, W, H, C.bg, C.text)
+        drawHeader()
+        drawSidebar()
+    end
+    drawCpu()
     if state.tab == "overview" then
         drawOverviewTab()
     elseif state.tab == "rules" then
@@ -871,6 +1108,8 @@ local function redraw()
         drawCraftablesTab()
     elseif state.tab == "stock" then
         drawStockTab()
+    elseif state.tab == "levels" then
+        drawLevelsTab()
     end
 end
 
@@ -918,6 +1157,9 @@ while state.running do
             dirty = true
         elseif state.tab == "stock" then
             state.stockScroll = math.max(0, state.stockScroll + delta)
+            dirty = true
+        elseif state.tab == "levels" then
+            state.levelScroll = math.max(0, state.levelScroll + delta)
             dirty = true
         end
     end
