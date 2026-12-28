@@ -123,6 +123,115 @@ local function normLabel(s)
     return s
 end
 
+-- GTNH 2.9.0 客户端 GregTech_zh_CN.lang 和 txloader 的简体中文名称。
+-- 只用于显示，库存键、样板选择及发单始终使用 AE 的原名。
+local chineseLabels = {
+    ["adamantine dust"] = "氧化精金粉",
+    ["antimony dust"] = "锑粉",
+    ["antimony pentafluoride"] = "五氟化锑",
+    ["antimony pentafluoride solution"] = "五氟化锑溶液",
+    ["barite dust"] = "重晶石粉",
+    ["calcium dust"] = "钙粉",
+    ["carbon dust"] = "碳粉",
+    ["chrome dust"] = "铬粉",
+    ["concentrated enriched-naquadah sludge dust"] = "浓缩富集硅岩矿泥粉",
+    ["crushed ice"] = "碎冰",
+    ["diluted sulfuric acid"] = "稀硫酸",
+    ["enriched-naquadah oxide mixture dust"] = "氧化富集硅岩混合物粉",
+    ["enriched-naquadah sulphate dust"] = "硫酸富集硅岩粉",
+    ["enriched-naquadah-rich solution"] = "高纯富集硅岩溶液",
+    ["ether"] = "乙醚",
+    ["fluorine"] = "氟",
+    ["fluorine-rich waste liquid"] = "富氟废液",
+    ["fluoroantimonic acid"] = "氟锑酸",
+    ["fluorspar dust"] = "氟石粉",
+    ["gallium dust"] = "镓粉",
+    ["gallium hydroxide dust"] = "氢氧化镓粉",
+    ["hot enriched naquadah ingot"] = "热富集硅岩锭",
+    ["hot naquadah ingot"] = "热硅岩锭",
+    ["hot naquadria ingot"] = "热超能硅岩锭",
+    ["hot titanium ingot"] = "热钛锭",
+    ["hydrochloric acid"] = "氢氯酸",
+    ["hydrofluoric acid"] = "氢氟酸",
+    ["hydrogen"] = "氢",
+    ["indium comb"] = "铟蜂窝",
+    ["indium dust"] = "铟粉",
+    ["indium phosphate dust"] = "磷酸铟粉",
+    ["low quality naquadah emulsion"] = "低纯硅岩乳液",
+    ["low quality naquadah solution"] = "低纯硅岩溶液",
+    ["low quality naquadria phosphate dust"] = "低纯磷酸超能硅岩粉",
+    ["low quality naquadria sulphate"] = "低纯硫酸超能硅岩",
+    ["low quality naquadria sulphate dust"] = "低纯硫酸超能硅岩粉",
+    ["magnesium dust"] = "镁粉",
+    ["magnesium sulphate dust"] = "硫酸镁粉",
+    ["naquadah dust"] = "硅岩粉",
+    ["naquadah oxide mixture dust"] = "氧化硅岩混合物粉",
+    ["naquadah-adamantium solution"] = "硅岩-精金溶液",
+    ["naquadah-rich solution"] = "高纯硅岩溶液",
+    ["naquadahine dust"] = "氧化硅岩粉",
+    ["naquadria oxide mixture dust"] = "氧化超能硅岩混合物粉",
+    ["naquadria sulphate dust"] = "硫酸超能硅岩粉",
+    ["naquadria-rich solution"] = "高纯超能硅岩溶液",
+    ["oxygen"] = "氧",
+    ["p-507"] = "P-507",
+    ["phenol"] = "苯酚",
+    ["phosphate dust"] = "磷酸盐粉",
+    ["phosphoric acid"] = "磷酸",
+    ["quicklime dust"] = "生石灰粉",
+    ["salt water"] = "盐水",
+    ["sodium dust"] = "钠粉",
+    ["sodium hydroxide dust"] = "氢氧化钠粉",
+    ["sodium oxide dust"] = "氧化钠粉",
+    ["sodium sulfate dust"] = "硫酸钠粉",
+    ["sulfur dust"] = "硫粉",
+    ["sulfuric acid"] = "硫酸",
+    ["titanium trifluoride dust"] = "三氟化钛粉",
+    ["tricalcium phosphate dust"] = "磷酸三钙粉",
+    ["trinium dust"] = "三元金属粉",
+    ["trinium sulphate dust"] = "硫酸三元粉",
+    ["waste liquid"] = "废液",
+    ["water"] = "水",
+    ["zinc dust"] = "锌粉",
+    ["zinc sulfate dust"] = "硫酸锌粉",
+}
+
+local function displayLabel(label)
+    return chineseLabels[normLabel(label)] or label
+end
+
+-- update.lua 保留配置。仅替换旧版的原样标题，保留玩家改过的说明。
+do
+    local oldTitles = {
+        ["高压釜: 硅岩富液 -> 氧化硅岩 + 回收P507"] = "高纯硅岩溶液 -> 氧化硅岩粉 + P-507",
+        ["高压釜: 富集富液 -> 浓缩泥 + 回收P507"] = "高纯富集硅岩溶液 -> 浓缩富集硅岩矿泥粉 + P-507",
+        ["大离心: 低质乳液 -> 低质液 + 回收锑粉/镓"] = "低纯硅岩乳液 -> 低纯硅岩溶液 + 锑粉 + 氢氧化镓粉",
+        ["化反: 劣质硫酸超能硅岩 -> 低质液(去蒸馏回P507)"] = "低纯硫酸超能硅岩粉 -> 低纯硫酸超能硅岩（流体）",
+        ["高炉: 三氟化钛还原 -> 热钛锭 + 回收HF"] = "三氟化钛粉 + 氢 -> 热钛锭 + 氢氟酸",
+        ["化反(C24): 锑+乙醚+氟(+直连碎冰) -> 五氟化锑液"] = "C24 锑粉 + 乙醚 + 氟 + 碎冰 -> 五氟化锑溶液",
+        ["化反(C1): 五氟化锑 + HF -> 氟锑酸"] = "C1 五氟化锑 + 氢氟酸 -> 氟锑酸",
+        ["化反(C1): 氢 + 氟 -> 补充氢氟酸 HF"] = "C1 氢 + 氟 -> 氢氟酸",
+        ["化反(C1): 钙 + 氧 -> 回收生石灰 (萤石闭环)"] = "C1 钙粉 + 氧 -> 生石灰粉",
+        ["化反: 硫酸钠 + 氢 -> 回收钠粉 + 硫酸"] = "硫酸钠粉 + 氢 -> 钠粉 + 硫酸",
+        ["化反(C1): 钠(+蓄水仓) -> 回收NaOH + 氢"] = "C1 钠粉 + 水 -> 氢氧化钠粉 + 氢",
+        ["[可选-转粉] 化反: 氧化硅岩(NqO2) + 钠 -> 硅岩粉 + 氧化钠"] = "氧化硅岩粉 + 钠粉 -> 硅岩粉 + 氧化钠粉",
+        ["[可选-烧锭] 高炉(5000K): 氧化硅岩(NqO2) + 碳 -> 热硅岩锭"] = "5000K 氧化硅岩粉 + 碳粉 -> 热硅岩锭",
+        ["[默认禁用] 高炉(7500K): 硫酸富集硅岩 + 锌 -> 热富集硅岩锭"] = "7500K 硫酸富集硅岩粉 + 锌粉 -> 热富集硅岩锭",
+        ["[待9100K线圈] 高炉: 硫酸超能硅岩 + 镁 -> 热超能硅岩锭"] = "9100K 硫酸超能硅岩粉 + 镁粉 -> 热超能硅岩锭",
+        ["化反: 低质硅岩液 + P507 -> 硅岩精金液"] = "低纯硅岩溶液 + P-507 -> 硅岩-精金溶液",
+        ["化反: 劣质磷酸超能硅岩 + 硫酸 -> 超能硅岩富液"] = "低纯磷酸超能硅岩粉 + 硫酸 -> 高纯超能硅岩溶液",
+        ["化反: 含氟废液 + 生石灰 -> 废液 + 萤石"] = "富氟废液 + 生石灰粉 -> 氟石粉 + 废液",
+        ["化反: 硫酸凯金 + 氢 -> 凯金粉 + 回收硫酸"] = "硫酸三元粉 + 氢 -> 三元金属粉 + 硫酸",
+        ["化反: 硫酸锌 + 氢 -> 回收锌粉 + 硫酸"] = "硫酸锌粉 + 氢 -> 锌粉 + 硫酸",
+        ["化反: 氢氧化镓 + 钠 -> 镓粉 + 回收NaOH"] = "氢氧化镓粉 + 钠粉 -> 镓粉 + 氢氧化钠粉",
+        ["化反(C2-3倍铟): 磷酸铟 + 钙 + 铟蜂窝 -> 6铟粉 + 磷酸三钙"] = "C2 磷酸铟粉 + 钙粉 + 铟蜂窝 -> 6 铟粉 + 磷酸三钙粉",
+        ["大离心: 磷酸三钙 -> 回收钙粉 + 磷酸根"] = "磷酸三钙粉 -> 钙粉 + 磷酸盐粉",
+        ["入口1[高炉C1]: 硅岩土 + 氟锑酸 -> 低质硅岩乳液"] = "C1 氧化硅岩混合物粉 + 氟锑酸 -> 低纯硅岩乳液",
+        ["入口2[化反]: 富集硅岩土 + P507 + 硫酸 -> 富集富液"] = "氧化富集硅岩混合物粉 + P-507 + 硫酸 -> 高纯富集硅岩溶液",
+        ["入口3[双LuV仓大离心]: 超能硅岩土 + 磷酸 -> 劣质磷酸超能硅岩"] = "氧化超能硅岩混合物粉 + 磷酸 -> 低纯磷酸超能硅岩粉",
+    }
+    for _, r in ipairs(rules) do r.name = oldTitles[r.name] or r.name end
+end
+
 local function fmtNum(n)
     n = tonumber(n) or 0
     if n >= 1000000 then return string.format("%.1fM", n / 1000000) end
@@ -477,10 +586,10 @@ local function availableBatches(rule, craft, held)
         local usable = getStock(input.type, input.label) - (held[inputKey(input)] or 0) - (input.reserve or 0)
         local need = input.perBatch or 1
         if usable < need then
-            return 0, "WAIT", string.format("缺 %s (%s/%s)", input.label, fmtNum(math.max(0, usable)), fmtNum(need))
+            return 0, "WAIT", string.format("缺 %s (%s/%s)", displayLabel(input.label), fmtNum(math.max(0, usable)), fmtNum(need))
         end
         local count = math.floor(usable / need)
-        if count < batches then batches, limit = count, input.label end
+        if count < batches then batches, limit = count, displayLabel(input.label) end
     end
     -- 小量连续进料时短暂等料。不占用 CPU 和原料，截止时间不随每次补料顺延。
     if state.autoRun and batches < goal and rule._wait > 0 then
@@ -575,9 +684,9 @@ local function evaluateAndSchedule(periodic)
         elseif not r.enable then
             status(r, "OFF", "已禁用")
         elseif not craft then
-            status(r, "NOPAT", "缺样板: " .. outputDisplay(r.output))
+            status(r, "NOPAT", "缺样板: " .. displayLabel(outputDisplay(r.output)))
         elseif not craft.size then
-            status(r, "NOQTY", "已找到，单批产量未知: " .. craft.label)
+            status(r, "NOQTY", "已找到，单批产量未知: " .. displayLabel(craft.label))
         elseif busy then
             status(r, "RUN", "AE已有任务")
         elseif r._retryAt and state.lastScan < r._retryAt then
@@ -732,35 +841,36 @@ end
 
 -- 水位只作显示。把启用的每条用料规则各备一单，公共保底取最大值，只加一次。
 local levels, byKey, byId = {}, {}, {}
-local function addLevel(name, label, kind, low)
+local function addLevel(label, kind, low, name)
     local key = (kind or "fluid") .. ":" .. normLabel(label)
     local m = byKey[key]
     if not m then
-        m = {name=name, label=label, type=kind or "fluid", key=key}
+        m = {name=name or displayLabel(label), label=label, type=kind or "fluid", key=key}
         levels[#levels+1], byKey[key] = m, m
     end
     m.low = low or 0
 end
-addLevel("氟锑酸", "Fluoroantimonic Acid")
-addLevel("P-507", "P-507")
-addLevel("NaOH", "Sodium Hydroxide Dust", "item")
-addLevel("五氟化锑", "Antimony Pentafluoride")
-addLevel("硫酸", "Sulfuric Acid")
-addLevel("钠粉", "Sodium Dust", "item")
-addLevel("氢氟酸", "Hydrofluoric Acid")
-addLevel("磷酸", "Phosphoric Acid")
-addLevel("生石灰", "Quicklime Dust", "item")
-addLevel("锑粉", "Antimony Dust", "item")
-addLevel("氟气", "Fluorine")
-addLevel("钙粉", "Calcium Dust", "item")
-addLevel("乙醚", "Ether")
-addLevel("氢气", "Hydrogen")
-addLevel("氧气", "Oxygen")
+addLevel("Fluoroantimonic Acid")
+addLevel("P-507")
+addLevel("Sodium Hydroxide Dust", "item")
+addLevel("Antimony Pentafluoride")
+addLevel("Sulfuric Acid")
+addLevel("Sodium Dust", "item")
+addLevel("Hydrofluoric Acid")
+addLevel("Phosphoric Acid")
+addLevel("Quicklime Dust", "item")
+addLevel("Antimony Dust", "item")
+addLevel("Fluorine")
+addLevel("Calcium Dust", "item")
+addLevel("Ether")
+addLevel("Hydrogen")
+addLevel("Oxygen")
 local overviewCount = #levels
-addLevel("富集硫酸粉", "Enriched-Naquadah Sulphate Dust", "item")
-addLevel("锌粉", "Zinc Dust", "item")
+addLevel("Enriched-Naquadah Sulphate Dust", "item")
+addLevel("Zinc Dust", "item")
 for _, m in ipairs(cfg.monitors or {}) do
-    addLevel(m.name or m.label, m.label, m.type or "item", m.low)
+    local name = m.name == "硅岩土" and displayLabel(m.label) or m.name
+    addLevel(m.label, m.type or "item", m.low, name)
 end
 local function updateReferences()
     for _, m in ipairs(levels) do m.need, m.reserve = 0, 0 end
@@ -835,9 +945,9 @@ end
 
 local inlets = {{"普通","EBF-1"}, {"富集","LCR-5"}, {"超能","CENT-2"}}
 local groups = {
-    {"化反","LCR", "低质液","Low Quality Naquadah Solution", "含氟废液","Fluorine-Rich Waste Liquid"},
-    {"高炉","EBF", "硫酸粉","Enriched-Naquadah Sulphate Dust", "锌粉","Zinc Dust", "item","item"},
-    {"高压釜","AUTO", "普富液","Naquadah-Rich Solution", "富集液","Enriched-Naquadah-Rich Solution"},
+    {"化反","LCR", "低纯液","Low Quality Naquadah Solution", "富氟废液","Fluorine-Rich Waste Liquid"},
+    {"高炉","EBF", "硫酸盐","Enriched-Naquadah Sulphate Dust", "锌粉","Zinc Dust", "item","item"},
+    {"高压釜","AUTO", "高纯液","Naquadah-Rich Solution", "富集液","Enriched-Naquadah-Rich Solution"},
     {"离心","CENT", "乳液","Low Quality Naquadah Emulsion", "磷酸三钙","Tricalcium Phosphate Dust", "fluid","item"},
 }
 local gateNames = {NOPAT="缺样板", NOQTY="核对产量", OFF="已停用", MAX="水位高",
@@ -853,8 +963,7 @@ local function capacity(r)
         local n = math.max(0, math.floor(usable / (input.perBatch or 1)))
         if i == 1 then first = n end
         if n == 0 and not missing then
-            if key == "item:sodium sulfate dust" then missing = "硫酸钠"
-            else missing = byKey[key] and byKey[key].name or (i == 1 and "土粉" or "原料") end
+            missing = (i == 1 and inletTurns[r.id]) and "混合物粉" or displayLabel(input.label)
         end
         count = math.min(count or n, n)
     end
@@ -929,7 +1038,7 @@ local function drawOverviewTab()
         field(MAIN_X, y, width, left, y == inletY and C.highlight or C.text, bg)
         field(MAIN_X+width, y, MAIN_W-width, "   " .. statusText, color, bg)
     end
-    inlet(inletY, "入口", "土粉", "可投批", "已完批", "产物/上限", "状态", C.highlight)
+    inlet(inletY, "入口", "混合物", "可投批", "已完批", "产物/上限", "状态", C.highlight)
     for i, entry in ipairs(inlets) do
         local id = entry[2]
         local r = byId[id]
@@ -943,14 +1052,16 @@ local function drawOverviewTab()
     end
 
     local machineY = inletY + (roomy and 5 or 4)
+    local margin = math.floor(extra / 2)
+    local firstColumn = math.floor((MAIN_W - 30 - 4*margin)/2)
     local function machine(y, name, jobs, ready, oldest, a, b)
-        local left = pad(" " .. name, 7+extra) .. pad(jobs, 5+extra, true) .. pad(ready, 5+extra, true)
-            .. " " .. pad(oldest, 12+extra)
+        local left = pad(" " .. name, 7+margin) .. pad(jobs, 5+margin, true) .. pad(ready, 5+margin, true)
+            .. " " .. pad(oldest, 12+margin)
         local width = unicode.wlen(left)
         local bg = y == machineY and C.border or (y%2 == 0 and C.panel or C.bg)
         local fg = y == machineY and C.highlight or C.text
         field(MAIN_X, y, width, left, fg, bg)
-        field(MAIN_X+width, y, MAIN_W-width, pad(a, math.floor((MAIN_W-width)/2)) .. b, fg, bg)
+        field(MAIN_X+width, y, MAIN_W-width, pad(a, firstColumn) .. b, fg, bg)
     end
     machine(machineY, "AE订单", "在途", "待派", "最久未完", "中间料", "配套库存")
     for i, g in ipairs(groups) do
@@ -958,17 +1069,20 @@ local function drawOverviewTab()
         local j = group.oldest
         local age = j and math.floor(now-j.started) or 0
         local oldest = j and (j.rule.id .. " " .. (age < 1000 and age .. "s" or math.floor(age/60) .. "m")) or "--"
-        local function stock(name, label, kind)
-            return name .. " " .. short(qty(kind or "fluid", label)) .. (kind == "item" and "" or "L")
+        local function stock(abbr, label, kind, space)
+            local value = short(qty(kind or "fluid", label)) .. (kind == "item" and "" or "L")
+            local name = displayLabel(label)
+            if unicode.wlen(name) + 1 + #value > space then name = abbr end
+            return name .. " " .. value
         end
         machine(machineY+i, g[1], group.jobs, group.ready, oldest,
-            stock(g[3],g[4],g[7]), stock(g[5],g[6],g[8]))
+            stock(g[3],g[4],g[7],firstColumn-1), stock(g[5],g[6],g[8],firstColumn))
     end
     local burn, powder, lack = capacity(byId["EBF-4"])
     local tag, color = gate("EBF-4", lack)
     local burnY = machineY + 5
     local gap = W >= 95 and "    " or "  "
-    local detail = " EBF-4 富集锭" .. gap .. "粉够 " .. short(powder) .. gap .. "可烧 " .. short(burn)
+    local detail = (W >= 95 and " EBF-4 热富集硅岩锭" or " EBF-4 富集锭") .. gap .. "粉够 " .. short(powder) .. gap .. "可烧 " .. short(burn)
         .. gap .. "已烧 " .. short(state.batches["EBF-4"] or 0)
     field(MAIN_X, burnY, MAIN_W-13, detail, C.white, C.header)
     field(MAIN_X+MAIN_W-13, burnY, 13, tag, color, C.header)
@@ -985,7 +1099,7 @@ local function drawOverviewTab()
     if stock == 0 and recovery and state.ruleStatus["LCR-14"].code == "WAIT" then
         statusText, statusColor = "已清空", C.healthy
     end
-    local recoveryText = " LCR-14 硫酸钠 " .. short(stock)
+    local recoveryText = " LCR-14 硫酸钠粉 " .. short(stock)
         .. (W >= 95 and gap .. "可做 " .. short(available) .. "批" or "")
         .. gap .. "已完 " .. short(state.batches["LCR-14"] or 0) .. "批" .. gap .. "请求" .. target
     field(MAIN_X, burnY+1, MAIN_W-13, recoveryText, target == "硫酸" and C.low or C.white, C.header)
@@ -1054,8 +1168,24 @@ local function drawRulesTab()
     drawText(MAIN_X + 23, H - 2, string.format("共 %d 条规则 (显示 %d-%d)", #rules, state.ruleScroll + 1, math.min(#rules, state.ruleScroll + visible)), C.muted, C.bg)
 end
 
+-- 诊断时可以切换回 AE 原名，保留流体的 Drop of 前缀及自定义名称。
+local function labelButton()
+    addButton(W-13, H-2, 13, 1, state.rawLabels and "中文名" or "AE 原名", C.btnBg, C.white, function()
+        state.rawLabels = not state.rawLabels
+    end)
+end
+
+local function listLabel(label, width)
+    if state.rawLabels then return pad(label, width) end
+    local name = displayLabel(label)
+    if name ~= label and unicode.wlen(name) + 2 + unicode.wlen(label) <= width then
+        name = name .. "  " .. label
+    end
+    return pad(name, width)
+end
+
 local function drawCraftablesTab()
-    drawText(MAIN_X, 5, "子网已检测到的 AE 样板 (若规则显示[缺板]，请核对这里的英文名)", C.white, C.bg, MAIN_W - 15)
+    drawText(MAIN_X, 5, "子网 AE 样板   可切换原名核对缺板", C.white, C.bg, MAIN_W - 15)
     addButton(W - 14, 4, 13, 3, "↻ 重扫样板", C.accent, C.white, function()
         refreshCraftables()
     end)
@@ -1075,7 +1205,8 @@ local function drawCraftablesTab()
             local kind = c.isFluid and "[流体]" or "[物品]"
             local qty = c.size and fmtNum(c.size) or "未知"
             if c.size and not c.reported then qty = qty .. " 按配方" end
-            local txt = string.format("%s %s (单批产出:%s)", kind, c.label, qty)
+            local amount = (state.rawLabels and "  " or "  单批 ") .. qty
+            local txt = kind .. " " .. listLabel(c.label, MAIN_W-7-unicode.wlen(amount)) .. amount
             drawText(MAIN_X, y, txt, c.isFluid and C.cyan or C.text, C.bg, MAIN_W)
             y = y + 1
         end
@@ -1088,6 +1219,7 @@ local function drawCraftablesTab()
         state.craftScroll = math.min(maxScroll, state.craftScroll + 5)
     end)
     drawText(MAIN_X + 23, H - 2, string.format("共 %d 张样板", #list), C.muted, C.bg)
+    labelButton()
 end
 
 local function drawStockTab()
@@ -1111,7 +1243,7 @@ local function drawStockTab()
     for i = state.stockScroll + 1, math.min(#list, state.stockScroll + visible) do
         local it = list[i]
         local unit = (state.stockMode == "fluid") and " L" or ""
-        drawText(MAIN_X, y, string.format("%-40s %10s%s", fitText(it.label, 38), fmtNum(it.amt), unit), C.text, C.bg, MAIN_W)
+        drawText(MAIN_X, y, listLabel(it.label, MAIN_W-13) .. pad(fmtNum(it.amt) .. unit, 13, true), C.text, C.bg, MAIN_W)
         y = y + 1
     end
 
@@ -1122,6 +1254,7 @@ local function drawStockTab()
         state.stockScroll = math.min(maxScroll, state.stockScroll + 5)
     end)
     drawText(MAIN_X + 23, H - 2, string.format("共 %d 种", #list), C.muted, C.bg)
+    labelButton()
 end
 
 local previousTab, previousRun

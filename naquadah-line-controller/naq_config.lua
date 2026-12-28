@@ -2,8 +2,8 @@
 -- 放到与硅岩子网相连的 OC 电脑 /home/naq_config.lua
 --
 -- 说明：
--- 1. 碎冰 (Crushed Ice) 直连共享化反输入仓；水 (Water) 直接在共享化反装 1 个【蓄水仓（无限水仓）】，均不进网、不写进样板。
--- 2. 免样板直抽区：1 台丹戈特蒸馏塔(EV四重仓4槽正好全包: 废液/低质超能液/五氟化锑液/稀硫酸) + 1 台大电解机(ME输出总线直抽: 萤石/氧化钠/硫酸镁) + 3 台独立中子活化器(中子传感器红石)。
+-- 1. 碎冰 (Crushed Ice) 直连共享大型化学反应釜输入仓；水 (Water) 直接在共享大型化学反应釜装 1 个【蓄水仓（无限水仓）】，均不进网、不写进样板。
+-- 2. 免样板直抽区：1 台丹格特蒸馏厂(EV四重仓4槽正好全包: 废液/低纯硫酸超能硅岩/五氟化锑溶液/稀硫酸) + 1 台工业电解机(ME输出总线直抽: 氟石/氧化钠/硫酸镁) + 3 台独立中子活化器(中子传感器红石)。
 -- 3. 子网内全闭环自循环：P-507、乙醚、锑粉、生石灰、钠粉、氢氧化钠(富集线)、氢氟酸、钙粉、锌粉 全部自循环！
 -- 4. 三条入口默认开启。默认关闭 LCR-12、EBF-3、EBF-4、EBF-5，需转粉或烧锭时在触屏开启。
 
@@ -15,7 +15,7 @@ return {
     batchWaitSeconds = 4,
     -- 每单目标秒数，调节范围 minBatch 到 maxBatch。0 关闭时间调节。
     targetJobSeconds = 20,
-    -- 三种土粉入口产物低于上限的这一比例时优先派单。0 关闭入口优先。
+    -- 三种混合物粉入口产物低于上限的这一比例时优先派单。0 关闭入口优先。
     inletLowFraction = 0.25,
     -- 屏幕刷新周期（秒）：与调度解耦，避免频繁重绘 GPU 拖慢调度
     uiInterval = 1.5,
@@ -26,15 +26,15 @@ return {
 
     -- 总览页顶部“循环剂与关键库存水位监控”
     monitors = {
-        { name = "P-507 (闭环)", type = "fluid", label = "P-507", low = 16000 },
-        { name = "乙醚 (闭环)", type = "fluid", label = "Ether", low = 2000 },
+        { name = "P-507", type = "fluid", label = "P-507", low = 16000 },
+        { name = "乙醚", type = "fluid", label = "Ether", low = 2000 },
         { name = "氟锑酸", type = "fluid", label = "Fluoroantimonic Acid", low = 12000 },
-        { name = "锑粉 (闭环)", type = "item", label = "Antimony Dust", low = 8 },
-        { name = "生石灰 (闭环)", type = "item", label = "Quicklime Dust", low = 40 },
-        { name = "NaOH (循环)", type = "item", label = "Sodium Hydroxide Dust", low = 64 },
-        { name = "钠粉 (闭环)", type = "item", label = "Sodium Dust", low = 32 },
-        { name = "氢氟酸 HF", type = "fluid", label = "Hydrofluoric Acid", low = 12000 },
-        { name = "硅岩土", type = "item", label = "Naquadah Oxide Mixture Dust", low = 0 },
+        { name = "锑粉", type = "item", label = "Antimony Dust", low = 8 },
+        { name = "生石灰粉", type = "item", label = "Quicklime Dust", low = 40 },
+        { name = "氢氧化钠粉", type = "item", label = "Sodium Hydroxide Dust", low = 64 },
+        { name = "钠粉", type = "item", label = "Sodium Dust", low = 32 },
+        { name = "氢氟酸", type = "fluid", label = "Hydrofluoric Acid", low = 12000 },
+        { name = "氧化硅岩混合物粉", type = "item", label = "Naquadah Oxide Mixture Dust", low = 0 },
     },
 
     -- =====================================================================
@@ -56,7 +56,7 @@ return {
         -- =====================================================
         {
             id = "AUTO-1",
-            name = "高压釜: 硅岩富液 -> 氧化硅岩 + 回收P507",
+            name = "高纯硅岩溶液 -> 氧化硅岩粉 + P-507",
             enable = true,
             priority = 10,
             output = "Naquadahine Dust",
@@ -68,7 +68,7 @@ return {
         },
         {
             id = "AUTO-2",
-            name = "高压釜: 富集富液 -> 浓缩泥 + 回收P507",
+            name = "高纯富集硅岩溶液 -> 浓缩富集硅岩矿泥粉 + P-507",
             enable = true,
             priority = 10,
             output = "Concentrated Enriched-Naquadah Sludge Dust",
@@ -80,7 +80,7 @@ return {
         },
         {
             id = "CENT-1",
-            name = "大离心: 低质乳液 -> 低质液 + 回收锑粉/镓",
+            name = "低纯硅岩乳液 -> 低纯硅岩溶液 + 锑粉 + 氢氧化镓粉",
             enable = true,
             priority = 11,
             output = { "Low Quality Naquadah Solution", "Gallium Hydroxide Dust", "Antimony Dust" },
@@ -92,7 +92,7 @@ return {
         },
         {
             id = "LCR-7",
-            name = "化反: 劣质硫酸超能硅岩 -> 低质液(去蒸馏回P507)",
+            name = "低纯硫酸超能硅岩粉 -> 低纯硫酸超能硅岩（流体）",
             enable = true,
             priority = 12,
             output = "Low Quality Naquadria Sulphate", -- fluid: lowQualityNaquadriaSolution
@@ -104,11 +104,11 @@ return {
         },
 
         -- =====================================================
-        -- 第二梯队 (20)：氟锑酸高效闭环（碎冰直连共享化反输入仓，不进网）
+        -- 第二梯队 (20)：氟锑酸高效闭环（碎冰直连共享大型化学反应釜输入仓，不进网）
         -- =====================================================
         {
             id = "EBF-2",
-            name = "高炉: 三氟化钛还原 -> 热钛锭 + 回收HF",
+            name = "三氟化钛粉 + 氢 -> 热钛锭 + 氢氟酸",
             enable = true,
             priority = 20,
             output = "Hot Titanium Ingot",
@@ -120,7 +120,7 @@ return {
         },
         {
             id = "LCR-1",
-            name = "化反(C24): 锑+乙醚+氟(+直连碎冰) -> 五氟化锑液",
+            name = "C24 锑粉 + 乙醚 + 氟 + 碎冰 -> 五氟化锑溶液",
             enable = true,
             priority = 21,
             output = "Antimony Pentafluoride Solution",
@@ -134,7 +134,7 @@ return {
         },
         {
             id = "LCR-2",
-            name = "化反(C1): 五氟化锑 + HF -> 氟锑酸",
+            name = "C1 五氟化锑 + 氢氟酸 -> 氟锑酸",
             enable = true,
             priority = 22,
             output = "Fluoroantimonic Acid",
@@ -147,7 +147,7 @@ return {
         },
         {
             id = "LCR-16",
-            name = "化反(C1): 氢 + 氟 -> 补充氢氟酸 HF",
+            name = "C1 氢 + 氟 -> 氢氟酸",
             enable = true,
             priority = 23,
             output = "Hydrofluoric Acid",
@@ -160,7 +160,7 @@ return {
         },
         {
             id = "LCR-13",
-            name = "化反(C1): 钙 + 氧 -> 回收生石灰 (萤石闭环)",
+            name = "C1 钙粉 + 氧 -> 生石灰粉",
             enable = true,
             priority = 24,
             output = "Quicklime Dust",
@@ -174,7 +174,7 @@ return {
         },
         {
             id = "LCR-14",
-            name = "化反: 硫酸钠 + 氢 -> 回收钠粉 + 硫酸",
+            name = "硫酸钠粉 + 氢 -> 钠粉 + 硫酸",
             enable = true,
             priority = 25,
             -- LCR-8、LCR-9 也产硫酸。优先请求钠粉，避免 AE 改用其他回收配方。
@@ -187,7 +187,7 @@ return {
         },
         {
             id = "LCR-15",
-            name = "化反(C1): 钠(+蓄水仓) -> 回收NaOH + 氢",
+            name = "C1 钠粉 + 水 -> 氢氧化钠粉 + 氢",
             enable = true,
             priority = 26,
             output = "Sodium Hydroxide Dust",
@@ -204,7 +204,7 @@ return {
         -- =====================================================
         {
             id = "LCR-12",
-            name = "[可选-转粉] 化反: 氧化硅岩(NqO2) + 钠 -> 硅岩粉 + 氧化钠",
+            name = "氧化硅岩粉 + 钠粉 -> 硅岩粉 + 氧化钠粉",
             enable = false, -- 默认停在 NqO2 (氧化硅岩粉) 方便做掺杂单晶硅；需要转硅岩粉时在触屏开启
             priority = 30,
             output = "Naquadah Dust",
@@ -216,7 +216,7 @@ return {
         },
         {
             id = "EBF-3",
-            name = "[可选-烧锭] 高炉(5000K): 氧化硅岩(NqO2) + 碳 -> 热硅岩锭",
+            name = "5000K 氧化硅岩粉 + 碳粉 -> 热硅岩锭",
             enable = false, -- 默认停在 NqO2 (氧化硅岩粉)；需要烧热硅岩锭时在触屏开启
             priority = 30,
             output = "Hot Naquadah Ingot",
@@ -228,7 +228,7 @@ return {
         },
         {
             id = "EBF-4",
-            name = "[默认禁用] 高炉(7500K): 硫酸富集硅岩 + 锌 -> 热富集硅岩锭",
+            name = "7500K 硫酸富集硅岩粉 + 锌粉 -> 热富集硅岩锭",
             enable = false, -- 默认禁用，保留半成品【硫酸富集硅岩粉】；需要烧锭时在触屏一键启用
             priority = 30,
             output = "Hot Enriched Naquadah Ingot",
@@ -240,7 +240,7 @@ return {
         },
         {
             id = "EBF-5",
-            name = "[待9100K线圈] 高炉: 硫酸超能硅岩 + 镁 -> 热超能硅岩锭",
+            name = "9100K 硫酸超能硅岩粉 + 镁粉 -> 热超能硅岩锭",
             enable = false, -- LuV 唯一无法烧的配方，默认关闭并保留半成品【硫酸超能硅岩粉】
             priority = 30,
             output = "Hot Naquadria Ingot",
@@ -252,7 +252,7 @@ return {
         },
         {
             id = "LCR-3",
-            name = "化反: 低质硅岩液 + P507 -> 硅岩精金液",
+            name = "低纯硅岩溶液 + P-507 -> 硅岩-精金溶液",
             enable = true,
             priority = 32,
             output = { "Naquadah-Adamantium Solution", "Fluorine-Rich Waste Liquid" },
@@ -266,7 +266,7 @@ return {
         },
         {
             id = "LCR-6",
-            name = "化反: 劣质磷酸超能硅岩 + 硫酸 -> 超能硅岩富液",
+            name = "低纯磷酸超能硅岩粉 + 硫酸 -> 高纯超能硅岩溶液",
             enable = true,
             priority = 32,
             output = { "Naquadria-Rich Solution", "Barite Dust" },
@@ -283,7 +283,7 @@ return {
         -- =====================================================
         {
             id = "LCR-4",
-            name = "化反: 含氟废液 + 生石灰 -> 废液 + 萤石",
+            name = "富氟废液 + 生石灰粉 -> 氟石粉 + 废液",
             enable = true,
             priority = 40,
             output = { "Fluorspar Dust", "Waste Liquid" },
@@ -295,7 +295,7 @@ return {
         },
         {
             id = "LCR-8",
-            name = "化反: 硫酸凯金 + 氢 -> 凯金粉 + 回收硫酸",
+            name = "硫酸三元粉 + 氢 -> 三元金属粉 + 硫酸",
             enable = true,
             priority = 41,
             output = "Trinium Dust",
@@ -307,7 +307,7 @@ return {
         },
         {
             id = "LCR-9",
-            name = "化反: 硫酸锌 + 氢 -> 回收锌粉 + 硫酸",
+            name = "硫酸锌粉 + 氢 -> 锌粉 + 硫酸",
             enable = true,
             priority = 41,
             output = "Zinc Dust",
@@ -319,7 +319,7 @@ return {
         },
         {
             id = "LCR-10",
-            name = "化反: 氢氧化镓 + 钠 -> 镓粉 + 回收NaOH",
+            name = "氢氧化镓粉 + 钠粉 -> 镓粉 + 氢氧化钠粉",
             enable = true,
             priority = 42,
             output = "Gallium Dust",
@@ -331,7 +331,7 @@ return {
         },
         {
             id = "LCR-11",
-            name = "化反(C2-3倍铟): 磷酸铟 + 钙 + 铟蜂窝 -> 6铟粉 + 磷酸三钙",
+            name = "C2 磷酸铟粉 + 钙粉 + 铟蜂窝 -> 6 铟粉 + 磷酸三钙粉",
             enable = true,
             priority = 42,
             output = "Indium Dust",
@@ -344,7 +344,7 @@ return {
         },
         {
             id = "CENT-3",
-            name = "大离心: 磷酸三钙 -> 回收钙粉 + 磷酸根",
+            name = "磷酸三钙粉 -> 钙粉 + 磷酸盐粉",
             enable = true,
             priority = 43,
             output = { "Phosphate Dust", "Calcium Dust" },
@@ -359,7 +359,7 @@ return {
         -- =====================================================
         {
             id = "EBF-1",
-            name = "入口1[高炉C1]: 硅岩土 + 氟锑酸 -> 低质硅岩乳液",
+            name = "C1 氧化硅岩混合物粉 + 氟锑酸 -> 低纯硅岩乳液",
             enable = true,
             priority = 50,
             output = { "Low Quality Naquadah Emulsion", "Titanium Trifluoride Dust" },
@@ -372,7 +372,7 @@ return {
         },
         {
             id = "LCR-5",
-            name = "入口2[化反]: 富集硅岩土 + P507 + 硫酸 -> 富集富液",
+            name = "氧化富集硅岩混合物粉 + P-507 + 硫酸 -> 高纯富集硅岩溶液",
             enable = true,
             priority = 51,
             output = { "Enriched-Naquadah-Rich Solution", "Trinium Sulphate Dust" },
@@ -386,7 +386,7 @@ return {
         },
         {
             id = "CENT-2",
-            name = "入口3[双LuV仓大离心]: 超能硅岩土 + 磷酸 -> 劣质磷酸超能硅岩",
+            name = "氧化超能硅岩混合物粉 + 磷酸 -> 低纯磷酸超能硅岩粉",
             enable = true,
             priority = 52,
             output = { "Low Quality Naquadria Phosphate Dust", "Indium Phosphate Dust" },

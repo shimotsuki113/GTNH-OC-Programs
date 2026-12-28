@@ -322,7 +322,7 @@ local sulfate = {patterns={["LCR-8"]=1,["LCR-9"]=1}, outputs={acid,sodium}, seco
 local na, _, _, _, _, sodiumScreen = run(sulfate)
 print(("Sulfate recovery: %s x%d via %s"):format(na[1].label,na[1].amount,na[1].id))
 assert(#na == 1 and na[1].label == "Sodium Dust" and na[1].amount == 160)
-assert(sodiumScreen[24]:match("硫酸钠 560.*请求钠粉.*计算 x80"))
+assert(sodiumScreen[24]:match("硫酸钠粉 560.*请求钠粉.*计算 x80"))
 -- Single-output patterns with all byproducts removed. The other LCRs only
 -- advertise zinc and trinium. Simulate three activations arriving at once.
 sulfate.outputs = {sodium}
@@ -334,13 +334,13 @@ sulfate.width, sulfate.height = 80, 25
 sulfate.stock["Sodium Sulfate Dust"] = 140
 sodium.size = 0
 local wave, _, _, _, _, compact = run(sulfate)
-assert(wave[1].amount == 40 and compact[21]:match("硫酸钠 140.*请求钠粉.*计算 x20"))
+assert(wave[1].amount == 40 and compact[21]:match("硫酸钠粉 140.*请求钠粉.*计算 x20"))
 sodium.size = 2
 sulfate.stock.Hydrogen = 18000
 assert(run(sulfate)[1].amount == 18)
 sulfate.stock.Hydrogen = 1900
 local dry, _, _, _, _, noHydrogen = run(sulfate)
-assert(#dry == 0 and noHydrogen[21]:match("缺氢气"))
+assert(#dry == 0 and noHydrogen[21]:match("缺氢"))
 sulfate.stock = {["Sodium Sulfate Dust"]=56, Hydrogen=160000}
 assert(run(sulfate)[1].amount == 16)
 sulfate.stock["Sodium Sulfate Dust"] = 560
@@ -490,12 +490,36 @@ local function overview(opt)
     local _, _, _, _, polls, rows, metrics = run(opt)
     return rows, metrics, polls
 end
+-- Translations are display-only, including with a pre-update configuration.
+local names = {width=80, height=25, seconds=0.1, patterns={["LCR-8"]=1},
+    stock={["Trinium Sulphate Dust"]=48, Hydrogen=16000, ["Unlisted Dust"]=1},
+    touches={{4,13}}}
+local metals, _, _, _, _, list = run(names)
+assert(#metals == 1 and metals[1].label == "Trinium Dust" and metals[1].amount == 8)
+assert(list[8]:find("三元金属粉",1,true) and list[8]:find("Trinium Dust",1,true))
+names.touches = {{4,13},{70,23}}
+assert(not overview(names)[8]:find("三元金属粉",1,true))
+names.touches = {{4,15},{70,5}}
+local itemList = overview(names)
+assert(itemList[8]:find("硫酸三元粉",1,true) and itemList[9]:find("Unlisted Dust",1,true))
+names.stack = function() return {label="Drop of Fluorine-Rich Waste Liquid",size=0} end
+names.touches = {{4,13}}
+assert(overview(names)[8]:find("富氟废液",1,true))
+names.touches = {{4,13},{70,23}}
+assert(overview(names)[8]:find("Drop of Fluorine-Rich Waste Liquid",1,true))
+names.stack, names.touches, names.patterns = nil, {{4,11}}, {["AUTO-1"]=30}
+assert(overview(names)[7]:find("缺 高纯硅岩溶液",1,true))
+names.width, names.height, names.touches = 100, 30, {{4,15}}
+assert(overview(names)[7]:find("高纯硅岩溶液 -> 氧化硅岩粉",1,true))
+names.configure = function(cfg) cfg.rules[1].name = "玩家自定义规则" end
+assert(overview(names)[7]:find("玩家自定义规则",1,true))
+print("Chinese labels: rules, missing inputs, raw AE labels and custom names passed")
 local options = {seconds=0.1, patterns={["EBF-4"]=1, ["EBF-1"]=2000},
     stock={["Sodium Hydroxide Dust"]=56, ["Enriched-Naquadah Sulphate Dust"]=165,
            ["Zinc Dust"]=10, ["Fluoroantimonic Acid"]=6000, ["Naquadah Oxide Mixture Dust"]=70,
            ["Antimony Pentafluoride"]=3500}}
 local home = overview(options)
-assert(home[7]:match("NaOH%s+56/912") and home[7]:match("!P%-507%s+0/52KL"))
+assert(home[7]:match("氢氧化钠粉%s+56/912") and home[7]:match("!P%-507%s+0/52KL"))
 assert(home[14]:match("普通%s+70%s+0%s+0") and home[14]:match("缺氟锑酸"))
 assert(home[23]:match("粉够 15%s+可烧 5") and home[23]:match("已停用"))
 options.configure = function(cfg)
@@ -507,7 +531,7 @@ options.configure = function(cfg)
 end
 options.width, options.height = 80, 25
 local small = overview(options)
-assert(small[6]:match("NaOH%s+56/432") and small[20]:match("凑批 5/8"))
+assert(small[6]:match("氢氧化钠粉%s+56/432") and small[20]:match("凑批 5/8"))
 assert(small[7]:match("五氟化锑%s+3.5K/8KL"))
 options.stock["Zinc Dust"] = 20
 small = overview(options)
@@ -517,19 +541,19 @@ small = overview(options)
 assert(small[20]:match("可烧 0") and small[20]:match("缺锌粉"))
 options.broken = "amount"
 small = overview(options)
-assert(small[4]:match("库存读取失败") and small[6]:match("NaOH%s+%-%-"))
+assert(small[4]:match("库存读取失败") and small[6]:match("氢氧化钠粉%s+%-%-"))
 assert(not small[12]:match("缺") and small[20]:match("可烧 %-%-"))
 options.broken = nil
 options.touches = {{4,19}}
 local details = overview(options)
-assert(details[9]:match("NaOH%s+56%s+432%s+376%s+64"))
+assert(details[9]:match("氢氧化钠粉%s+56%s+432%s+376%s+64"))
 options.touches = {{4,19},{32,23}}
 assert(overview(options)[21]:match("补充项%s+0%s+150%s+150%s+150"))
 options.touches = {{4,19},{4,9}}
 local returned = overview(options)
-assert(returned[6]:match("NaOH%s+56/432"))
+assert(returned[6]:match("氢氧化钠粉%s+56/432"))
 options.touches = {{4,11},{21,7},{4,9}}
-assert(overview(options)[6]:match("NaOH%s+56/216"))
+assert(overview(options)[6]:match("氢氧化钠粉%s+56/216"))
 local idle = {seconds=10, stock={}, patterns={}}
 local _, writes, idleCalls = overview(idle)
 idle.configure = function(cfg) cfg.uiInterval = 100 end
