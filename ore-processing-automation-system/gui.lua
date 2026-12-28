@@ -802,8 +802,10 @@ local function drawHeader()
     local stBg = state.filtering and C.green or C.red
     drawText(34, 2, stText, C.white, stBg)
 
-    local stats = string.format("节点:%d  工艺:%d", countTable(state.interfaceHost), countTable(setting.getAllProcess()))
-    drawText(48, 2, stats, C.muted, C.header)
+    local freeK = math.floor((computer.freeMemory() or 0) / 1024)
+    local totalK = math.floor((computer.totalMemory() or 0) / 1024)
+    local stats = string.format("节点:%d 工艺:%d 内存:%d/%dK", countTable(state.interfaceHost), countTable(setting.getAllProcess()), freeK, totalK)
+    drawText(46, 2, stats, freeK < 80 and C.yellow or C.muted, C.header, math.max(10, W - 56))
 
     addButton(W - 9, 1, 9, 3, "退出", C.red, C.white, function()
         state.running = false
@@ -1433,7 +1435,10 @@ while state.running do
         for i = #state.buttons, 1, -1 do
             local b = state.buttons[i]
             if x >= b.x1 and x <= b.x2 and y >= b.y1 and y <= b.y2 then
-                b.onClick()
+                local ok, err = pcall(b.onClick)
+                if not ok then
+                    addLog("操作出错: " .. tostring(err))
+                end
                 dirty = true
                 break
             end
