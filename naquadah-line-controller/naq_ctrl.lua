@@ -59,6 +59,11 @@ local C = {
 local rules = {}
 for i, r in ipairs(cfg.rules or {}) do
     r._idx = i
+    -- 只迁移旧版默认顺序。硫酸也可能由 LCR-8/9 交付，钠粉才指向硫酸钠回收。
+    if r.id == "LCR-14" and type(r.output) == "table" and #r.output == 2
+        and r.output[1] == "Sulfuric Acid" and r.output[2] == "Sodium Dust" then
+        r.output = {"Sodium Dust", "Sulfuric Acid"}
+    end
     -- 旧配置直接按编号归组。不同实体机可显式指定不同的 machine。
     r._machine = r.machine or r.id:match("^([A-Z]+)%-") or r.id
     r._minBatch = math.max(1, math.min(r.maxBatch or 1, math.floor(r.minBatch or cfg.minBatch or 8)))
@@ -219,6 +224,7 @@ local function refreshCraftables()
             -- Lua 中 0 为真。OC 返回零数量仍可能有可用的 request 代理。
             local reported = positive(st.amount) or positive(st.size)
             local size = reported or fluidPerBatch[key]
+            if not size and key == "sodium dust" then size = 2 end -- LCR-14 每批回收 2 钠
             local entry = {
                 proxy = c,
                 label = lbl,
@@ -440,7 +446,17 @@ local function availableBatches(rule, craft, held)
     local batches = rule.maxBatch or 1
     local goal = math.min(rule._minBatch, rule._capBatch or math.huge)
     local limit
-    if targetSeconds > 0 then batches = math.min(batches, rule._pace or rule._minBatch) end
+    if targetSeconds > 0 then
+        local pace = rule._pace or rule._minBatch
+        -- 活化一次出 140 硫酸钠，AUTO-2 一单 8 批可供活化 4 次。
+        -- 这条 LV 快配方的等待时间主要来自排队。积料时一次可收 4 轮，
+        -- 仍按原门槛凑批，受 maxBatch、拒单降批及本轮氢气余额约束。
+        if rule.id == "LCR-14" and craft.norm == "sodium dust"
+            and getStock("item", "Sodium Sulfate Dust") >= 140 then
+            pace = math.max(pace, 80)
+        end
+        batches = math.min(batches, pace)
+    end
     if rule._capBatch and rule._capBatch < batches then
         batches, limit = rule._capBatch, "AE降批"
     end
@@ -837,7 +853,8 @@ local function capacity(r)
         local n = math.max(0, math.floor(usable / (input.perBatch or 1)))
         if i == 1 then first = n end
         if n == 0 and not missing then
-            missing = byKey[key] and byKey[key].name or (i == 1 and "土粉" or "原料")
+            if key == "item:sodium sulfate dust" then missing = "硫酸钠"
+            else missing = byKey[key] and byKey[key].name or (i == 1 and "土粉" or "原料") end
         end
         count = math.min(count or n, n)
     end
@@ -956,7 +973,25 @@ local function drawOverviewTab()
     field(MAIN_X, burnY, MAIN_W-13, detail, C.white, C.header)
     field(MAIN_X+MAIN_W-13, burnY, 13, tag, color, C.header)
 
-    local logY = burnY + (roomy and 2 or 1)
+    -- 回收订单可能经旧样板请求硫酸。显示实际请求目标，便于对照硫酸钠库存。
+    local recovery = byId["LCR-14"]
+    local job = state.activeJobs["LCR-14"]
+    local craft = recovery and findCraftable(recovery.output)
+    local product = job and job.output or (craft and craft.norm)
+    local target = product == "sodium dust" and "钠粉" or (product == "sulfuric acid" and "硫酸" or "--")
+    local stock = qty("item", "Sodium Sulfate Dust")
+    local available, _, need = capacity(recovery)
+    local statusText, statusColor = gate("LCR-14", need)
+    if stock == 0 and recovery and state.ruleStatus["LCR-14"].code == "WAIT" then
+        statusText, statusColor = "已清空", C.healthy
+    end
+    local recoveryText = " LCR-14 硫酸钠 " .. short(stock)
+        .. (W >= 95 and gap .. "可做 " .. short(available) .. "批" or "")
+        .. gap .. "已完 " .. short(state.batches["LCR-14"] or 0) .. "批" .. gap .. "请求" .. target
+    field(MAIN_X, burnY+1, MAIN_W-13, recoveryText, target == "硫酸" and C.low or C.white, C.header)
+    field(MAIN_X+MAIN_W-13, burnY+1, 13, statusText, statusColor, C.header)
+
+    local logY = burnY + 2
     line(logY, " 最近调度")
     for i = 1, H-logY do
         line(logY+i, state.logs[i] and (" " .. state.logs[i]) or "", i == 1 and C.text or C.muted, C.bg)

@@ -84,6 +84,13 @@ local function run(opt)
     end
     if opt.immediate then cfg.batchWaitSeconds = 0 end
     if opt.configure then opt.configure(cfg) end
+    -- AE advertises each craftable output separately, including shared byproducts.
+    for _, item in ipairs(opt.outputs or {}) do
+        crafts[#crafts+1] = {
+            getStack=function() return item end,
+            request=function(amount) return request(item.id, item.label, amount) end,
+        }
+    end
     for _, r in ipairs(cfg.rules) do
         local size = opt.patterns[r.id]
         if size then
@@ -94,7 +101,7 @@ local function run(opt)
             if opt.single then r.maxBatch = 1 end
             crafts[#crafts + 1] = {
                 getStack=function() return stack end,
-                request=function(amount) return request(r.id, label, amount) end,
+                request=function(amount) return request(r.id, stack.label, amount) end,
             }
         end
     end
@@ -294,7 +301,10 @@ local function fluidCases(stack)
             for _, input in ipairs(r.inputs) do
                 stock[input.label] = input.perBatch * 8 + (input.reserve or 0)
             end
-            local jobs = run{patterns={[r.id]=perBatch}, seconds=0.1, stock=stock, stack=stack}
+            local jobs = run{patterns={[r.id]=perBatch}, seconds=0.1, stock=stock,
+                stack=function(label, size)
+                    return stack(r.id == "LCR-14" and "Sulfuric Acid" or label, size)
+                end}
             if #jobs == 1 and jobs[1].amount == perBatch * 8 then count = count + 1 end
         end
     end
@@ -304,6 +314,48 @@ local mixed = fluidCases(function(label, size) return {label=label, amount=0, si
 local zero = fluidCases(function(label) return {label="Drop of "..label, amount=0, size=0} end)
 print(("fluid requests with zero amount: size present=%d/10, both zero=%d/10"):format(mixed, zero))
 if baseline then return end
+-- A sulfuric acid request can be fulfilled by zinc recovery instead of LCR-14.
+local sodium = {label="Sodium Dust",size=2,id="LCR-14"}
+local acid = {label="Drop of Sulfuric Acid",amount=1000,id="LCR-9"}
+local sulfate = {patterns={["LCR-8"]=1,["LCR-9"]=1}, outputs={acid,sodium}, seconds=0.1,
+    stock={["Sodium Sulfate Dust"]=560, Hydrogen=160000}}
+local na, _, _, _, _, sodiumScreen = run(sulfate)
+print(("Sulfate recovery: %s x%d via %s"):format(na[1].label,na[1].amount,na[1].id))
+assert(#na == 1 and na[1].label == "Sodium Dust" and na[1].amount == 160)
+assert(sodiumScreen[24]:match("硫酸钠 560.*请求钠粉.*计算 x80"))
+sulfate.width, sulfate.height = 80, 25
+sulfate.stock["Sodium Sulfate Dust"] = 140
+sodium.size = 0
+local wave, _, _, _, _, compact = run(sulfate)
+assert(wave[1].amount == 40 and compact[21]:match("硫酸钠 140.*请求钠粉.*计算 x20"))
+sodium.size = 2
+sulfate.stock.Hydrogen = 18000
+assert(run(sulfate)[1].amount == 18)
+sulfate.stock.Hydrogen = 1900
+local dry, _, _, _, _, noHydrogen = run(sulfate)
+assert(#dry == 0 and noHydrogen[21]:match("缺氢气"))
+sulfate.stock = {["Sodium Sulfate Dust"]=56, Hydrogen=160000}
+assert(run(sulfate)[1].amount == 16)
+sulfate.stock["Sodium Sulfate Dust"] = 560
+sulfate.external = "Sodium Dust"
+assert(#run(sulfate) == 0)
+sulfate.external = nil
+sulfate.configure = function(cfg)
+    for _, rule in ipairs(cfg.rules) do
+        if rule.id == "LCR-14" then rule.maxBatch = 16 end
+    end
+end
+assert(run(sulfate)[1].amount == 32)
+sulfate.configure = nil
+sulfate.seconds, sulfate.duration = 45, 37
+local waiting = run(sulfate)
+assert(#waiting == 2 and waiting[2].amount == 160)
+sulfate.seconds, sulfate.duration = 4, 4
+sulfate.reject = function(j) return j.number == 1 end
+assert(amounts(run(sulfate),2) == "160,80")
+sulfate.outputs, sulfate.reject = {acid}, nil
+local legacy, _, _, _, _, warning = run(sulfate)
+assert(legacy[1].amount == 8000 and warning[21]:match("请求硫酸"))
 assert(mixed == 10 and zero == 10)
 assert(fluidCases(function(label, size) return {label=label, amount=size, size=0} end) == 10)
 assert(fluidCases(function(label) return {label=label, amount=0} end) == 10)

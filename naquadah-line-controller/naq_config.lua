@@ -177,7 +177,8 @@ return {
             name = "化反: 硫酸钠 + 氢 -> 回收钠粉 + 硫酸",
             enable = true,
             priority = 25,
-            output = { "Sulfuric Acid", "Sodium Dust" },
+            -- LCR-8、LCR-9 也产硫酸。优先请求钠粉，避免 AE 改用其他回收配方。
+            output = { "Sodium Dust", "Sulfuric Acid" },
             maxBatch = 128,
             inputs = {
                 { type = "item",  label = "Sodium Sulfate Dust", perBatch = 7 },
