@@ -25,19 +25,32 @@ local SettingData = {}
 ---@field data SettingData
 local setting = {}
 
+local fs = require("filesystem")
+
+local function loadConfigFile(path)
+    local file = io.open(path, "r")
+    if not file then return nil end
+    local content = file:read("*a")
+    file:close()
+    if type(content) ~= "string" or #content < 2 then return nil end
+    local ok, parsed = pcall(serialization.unserialize, content)
+    if ok and type(parsed) == "table" then return parsed end
+    return nil
+end
+
 function setting.init()
-    local file = io.open(config.server.configFile, "r")
-    if file then
-        local content = file:read("*a")
-        file:close()
-        debug.debug("Loaded setting file: %s", content)
-        if content then
-            setting.data = serialization.unserialize(content) --[[@as SettingData]]
+    local cfgPath = config.server.configFile
+    local bakPath = cfgPath .. ".bak"
+    setting.data = loadConfigFile(cfgPath)
+    if setting.data == nil then
+        setting.data = loadConfigFile(bakPath)
+        if setting.data ~= nil then
+            debug.info("Recovered setting from backup: %s", bakPath)
         end
     end
-    
+
     setting.data = setting.data or {}
-    
+
     for _, key in ipairs(DEFAULT_KEYS) do
         setting.data[key] = setting.data[key] or {}
     end
@@ -59,13 +72,41 @@ end
 
 function setting.store()
     debug.info("Store setting...")
-    local file = io.open(config.server.configFile, "w")
-    if file then
-        file:write(serialization.serialize(setting.data))
-        file:flush()
-        file:close()
-        debug.info("Store successful.")
+    -- 1. 先在内存中序列化成功，失败/OOM 时绝不触碰磁盘上的原配置！
+    local ok, encoded = pcall(serialization.serialize, setting.data)
+    if not ok or type(encoded) ~= "string" or #encoded < 2 then
+        debug.info("Store aborted: serialize failed (%s)", tostring(encoded))
+        return false
     end
+
+    local cfgPath = config.server.configFile
+    local tmpPath = cfgPath .. ".tmp"
+    local bakPath = cfgPath .. ".bak"
+
+    -- 2. 先写入临时文件，确认写入完整后再原子替换，并保留 .bak 备份
+    local file = io.open(tmpPath, "w")
+    if not file then return false end
+    local wOk = pcall(function()
+        file:write(encoded)
+        file:flush()
+    end)
+    file:close()
+    encoded = nil
+
+    if not wOk or not fs.exists(tmpPath) or fs.size(tmpPath) < 2 then
+        pcall(fs.remove, tmpPath)
+        return false
+    end
+
+    if fs.exists(cfgPath) and fs.size(cfgPath) >= 2 then
+        pcall(fs.remove, bakPath)
+        pcall(fs.rename, cfgPath, bakPath)
+    else
+        pcall(fs.remove, cfgPath)
+    end
+    pcall(fs.rename, tmpPath, cfgPath)
+    debug.info("Store successful.")
+    return true
 end
 
 function setting.isConfigurated(address)

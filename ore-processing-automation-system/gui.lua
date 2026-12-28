@@ -681,19 +681,24 @@ local function manualAddOreToSelection()
     end)
 end
 
--- 扫描 AE 全部物品（用于自定义白名单挑选任意非矿石物品，如陶瓦/黏土块等）
+-- 扫描 AE 物品（带关键词过滤 + 最多保留前 200 项，防止主控内存爆缓冲区 OOM）
 local function fetchAeAllItems()
-    addLog("正在扫描 AE 全部物品...")
+    state.wlAeItems = {}
+    addLog("正在扫描 AE 物品...")
     if redraw then redraw() end
     local list = {}
+    local kw = (state.wlFilter or ""):lower()
     local function handle(item)
         if item and (item.size or 0) > 0 and item.name then
             local id = string.format("%s:%d", tostring(item.name), tonumber(item.damage) or 0)
-            table.insert(list, {
-                id = id,
-                label = tostring(item.label or id),
-                c = item.size or 0,
-            })
+            local lbl = tostring(item.label or id)
+            if kw == "" or string.find(lbl:lower(), kw, 1, true) or string.find(id:lower(), kw, 1, true) then
+                table.insert(list, {
+                    id = id,
+                    label = lbl,
+                    c = item.size or 0,
+                })
+            end
         end
     end
     local scanned = false
@@ -713,10 +718,14 @@ local function fetchAeAllItems()
         return
     end
     table.sort(list, function(a, b) return a.c > b.c end)
-    state.wlAeItems = list
+    -- 仅保留前 200 项，避免驻留几千项撑爆主控内存
+    local capped = {}
+    for i = 1, math.min(#list, 200) do capped[i] = list[i] end
+    list = nil
+    state.wlAeItems = capped
     state.wlAeLoaded = true
     state.wlScroll = 0
-    addLog(string.format("AE 全部物品扫描完成: 共 %d 种", #list))
+    addLog(string.format("AE 物品扫描完成: 显示前 %d 种%s", #capped, kw ~= "" and (" (关键词:" .. kw .. ")") or ""))
 end
 
 local function manualAddWhitelistId(role)
@@ -745,7 +754,7 @@ end
 local function inputWhitelistFilter()
     runInTerminal(function()
         print("=== 搜索 AE 物品 (英文名或物品ID关键字) ===")
-        print("例如: clay / stained / cobblestone，留空回车显示全部:")
+        print("例如: clay / stained / cobblestone，留空回车显示库存前200种:")
         io.write("> ")
         local kw = io.read()
         if type(kw) == "string" then
@@ -754,7 +763,9 @@ local function inputWhitelistFilter()
             state.wlFilter = ""
         end
         state.wlScroll = 0
+        state.wlAeLoaded = false
     end)
+    fetchAeAllItems()
 end
 
 -- =====================
@@ -816,20 +827,25 @@ local function drawSidebar()
     end)
     if H >= 28 then y = y + 1 end
     sideBtn("总览与日志", state.tab == "overview" and C.btnActive or C.btnBg, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "overview"
     end)
     sideBtn("节点管理", state.tab == "nodes" and C.btnActive or C.btnBg, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "nodes"
         state.selectedInterface = nil
     end)
     sideBtn("矿处工艺", (state.tab == "ores" or state.tab == "ores_edit" or state.tab == "custom_items") and C.btnActive or C.btnBg, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "ores"
     end)
     sideBtn("刷终端盘", state.tab == "disk" and C.btnActive or C.btnBg, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "disk"
         state.confirmDisk = false
     end)
     sideBtn("远程更新", state.tab == "update" and C.btnActive or C.btnBg, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "update"
     end)
 end
@@ -1020,6 +1036,7 @@ end
 local function drawOresEditTab()
     drawText(MAIN_X, 4, "GUI 工艺编排器", C.white, C.bg)
     addButton(W - 11, 4, 10, 1, "← 返回", C.btnBg, C.white, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "ores"
     end)
 
@@ -1156,6 +1173,7 @@ end
 local function drawCustomItemsTab()
     drawText(MAIN_X, 4, "自定义物品白名单 (任意非矿石物品)", C.white, C.bg, math.max(10, (W - 12) - MAIN_X))
     addButton(W - 11, 4, 10, 1, "← 返回", C.btnBg, C.white, function()
+        state.wlAeItems = {}; state.wlAeLoaded = false
         state.tab = "ores"
     end)
 
